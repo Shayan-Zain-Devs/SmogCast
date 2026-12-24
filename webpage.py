@@ -1,4 +1,4 @@
-"""SmogCast webpage: current air quality, tomorrow's forecast, and a track record.
+"""SmogCast webpage: the air now and tomorrow, and a second page on how it works.
 
     streamlit run webpage.py     open the page
     python webpage.py            only save tomorrow's forecast (run after 10 pm)
@@ -8,9 +8,11 @@ monitors the model learned from (results/pm25_corrections.json). A forecast is
 saved once, before its day begins, and never changed. Only the actual value is
 added later. Saved forecasts: data/live_forecasts.csv
 """
+import base64
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 
 import altair as alt
 import joblib
@@ -26,12 +28,22 @@ REPLAY = sc.RESULTS / "live_replay.csv"
 SAVE_FROM_HOUR = 22  # earlier forecasts are shown but not saved, because they are less accurate
 VARIABLES = ["temperature_2m", "relative_humidity_2m", "precipitation",
              "surface_pressure", "wind_speed_10m", "wind_direction_10m"]
-COLORS = {"Lahore": "#f47230", "Islamabad": "#257de0"}
+REPO = "https://github.com/Shayan-Zain-Devs/SmogCast"
+URDU = {"Lahore": "لاہور", "Islamabad": "اسلام آباد"}
+LANDMARK = {"Lahore": "Badshahi Mosque", "Islamabad": "Faisal Mosque and the Margalla Hills"}
+COLORS = {"Lahore": "#a8321e", "Islamabad": "#1d5fa6"}
 # US EPA 2024 limits: highest PM2.5, highest AQI, name, colour
-CATEGORIES = [(9.0, 50, "Good", "#2e9e4f"), (35.4, 100, "Moderate", "#d9a400"),
-              (55.4, 150, "Unhealthy for sensitive groups", "#ef7d1a"),
-              (125.4, 200, "Unhealthy", "#d93a3a"), (225.4, 300, "Very unhealthy", "#8a3f97"),
-              (325.4, 500, "Hazardous", "#7e0023")]
+CATEGORIES = [(9.0, 50, "Good", "#0c6b3c"), (35.4, 100, "Moderate", "#f3b61f"),
+              (55.4, 150, "Unhealthy for sensitive groups", "#dd7a1c"),
+              (125.4, 200, "Unhealthy", "#a8321e"), (225.4, 300, "Very unhealthy", "#6b2a5b"),
+              (325.4, 500, "Hazardous", "#3a0d14")]
+# The same names in Urdu, and what to do
+WORDS = {"Good": ("اچھی", "Good day to be outside."),
+         "Moderate": ("درمیانی", "Fine for most people."),
+         "Unhealthy for sensitive groups": ("حساس افراد کے لیے مضر", "Children, older people and people with asthma should take it easy outside."),
+         "Unhealthy": ("مضرِ صحت", "Spend less time outside. Wear a mask."),
+         "Very unhealthy": ("انتہائی مضرِ صحت", "Stay indoors if you can. Wear a mask outside."),
+         "Hazardous": ("خطرناک", "Avoid going outside.")}
 
 
 def now():
@@ -229,136 +241,258 @@ def update():
 
 
 # -------------------------------------------------------------------- page
+# Colours and lettering are in design/style.css, the city scenes in design/*.svg.
 
-def chip(pm25):
-    _, name, color = aqi(pm25)
-    return (f"<span style='background:{color};color:white;padding:2px 10px;border-radius:10px;"
-            f"font-size:0.85rem'>{name}</span>")
-
-
-def chart(data, city, actual_name):
-    """Forecast against actual, with a gap wherever a day is missing."""
-    data = data.set_index("target_date")[["forecast", "actual"]].asfreq("D")
-    long = data.rename(columns={"forecast": "Forecast", "actual": actual_name})
-    long = long.rename_axis("day").reset_index().melt("day", var_name="line", value_name="pm25")
-    base = alt.Chart(long).encode(
-        x=alt.X("day:T", title=None, axis=alt.Axis(format="%d %b %Y", grid=False, labelAngle=0, tickCount=6)),
-        y=alt.Y("pm25:Q", title="PM2.5 (µg/m³, daily average)"),
-        color=alt.Color("line:N", title=None, legend=alt.Legend(orient="top"),
-                        scale=alt.Scale(domain=["Forecast", actual_name], range=[COLORS[city], "#191919"])),
-        tooltip=[alt.Tooltip("day:T", title="Day", format="%d %b %Y"), alt.Tooltip("line:N", title="Line"),
-                 alt.Tooltip("pm25:Q", title="PM2.5", format=".0f")])
-    return (base.mark_line(strokeWidth=2) + base.mark_circle(size=90 if len(data) < 40 else 25)).properties(height=320)
+@st.cache_resource
+def live_state():
+    return {"lock": Lock(), "pool": ThreadPoolExecutor(1), "job": None, "result": None, "failed": False, "next": 0.0}
 
 
-def errors(data):
-    return f"{(data.forecast - data.actual).abs().mean():.1f}"
+def live():
+    """The newest live data, and whether the last try failed.
+
+    A refresh takes over a minute, so it runs in the background and the page
+    keeps showing the previous one. One refresh at a time, every 30 minutes,
+    because OpenAQ limits how often we may ask.
+    """
+    state = live_state()
+    with state["lock"]:
+        if state["job"] and state["job"].done():
+            error = state["job"].exception()
+            if error:
+                print(f"Live data failed: {type(error).__name__}: {error}")
+            else:
+                state["result"] = state["job"].result()
+            state["failed"] = error is not None
+            state["next"] = time.time() + (300 if error else 1800)
+            state["job"] = None
+        if state["job"] is None and time.time() >= state["next"]:
+            state["job"] = state["pool"].submit(update)
+        return state["result"], state["failed"]
 
 
-@st.cache_data(ttl=1800, show_spinner="Reading the live sensors…")
-def cached_update():
-    return update()
+def ur(text):
+    return f'<span lang="ur" dir="rtl">{text}</span>'
+
+
+def html(body):
+    st.html(f'<div class="sc">{body}</div>')
+
+
+def clock_text(moment):
+    return f"{moment:%I:%M %p}".lstrip("0")
+
+
+def day_text(day):
+    return f"{day:%a} {day.day} {day:%b}"
+
+
+def top(active):
+    links = "".join(f'<a href="{path}" target="_self"{" aria-current=page" if name == active else ""}>{name}</a>'
+                    for name, path in [("Forecast", "./"), ("How it works", "how-it-works")])
+    html(f'<header class="top"><a class="name" href="./" target="_self">SmogCast</a><nav>{links}</nav></header>'
+         f'<div class="tiles"></div>')
+
+
+def foot():
+    html(f'<footer class="foot"><div class="tiles"></div><div><p>A student project, not an official warning.</p>'
+         f'<p><a href="how-it-works" target="_self">Sources and method</a></p>'
+         f'<p><a href="{REPO}" target="_blank">GitHub</a></p></div></footer>')
+
+
+def reading(when, when_urdu, pm25, note, advice=False):
+    _, name, _ = aqi(pm25)
+    steps = "".join(f'<i style="background:{color}"{" class=on" if level == name else ""}></i>'
+                    for _, _, level, color in CATEGORIES)
+    urdu, action = WORDS[name]
+    return (f'<div class="reading"><p class="when">{when} {ur(when_urdu)}</p>'
+            f'<p class="number">{aqi_text(pm25)}<small>AQI</small></p><div class="scale" aria-hidden="true">{steps}</div>'
+            f'<p class="level">{name} {ur(urdu)}</p>'
+            + (f'<p class="advice">{action}</p>' if advice else "") + f'<p class="note">{note}</p></div>')
+
+
+def city_panel(city, result, failed, log):
+    """The city's name and scene, with the air now and tomorrow under it."""
+    smoke, today = 0.0, now().normalize()
+    if result is None:
+        body = ("The live sensors are not answering. We will try again in a few minutes." if failed
+                else "Reading the sensors. This takes about a minute and a half.")
+        body = f'<p class="waiting">{body}</p>'
+    else:
+        current, clock = result
+        info = current[city]
+        pm, spread, taken = info["pm25"], info["spread"], info["time"]
+        smoke = min(1.0, pm / 225)  # the scene is fully hazy when the air is hazardous
+        old = now() - taken > pd.Timedelta(hours=6)
+        body = reading("Last reading" if old else "Now", "آخری پیمائش" if old else "ابھی", pm,
+                       f"Estimate, {clock_text(taken)}{', ' + day_text(taken) if old else ''}. "
+                       f"Likely {aqi_text(pm / spread)} to {aqi_text(pm * spread)}.")
+        target = clock.normalize() + pd.Timedelta(days=1)
+        kept = log[(log.city == city) & (log.target_date == target)]
+        shown = kept.iloc[0] if len(kept) else info.get("forecast")
+        # Just after midnight the newest forecast can already be for today.
+        when, urdu = ("Today", "آج") if target == today else ("Tomorrow", "آنے والا کل")
+        if shown is None:
+            body += f'<div class="reading"><p class="when">{when} {ur(urdu)}</p><p>No forecast right now. Some data is missing.</p></div>'
+        else:
+            body += reading(f"{when}, {day_text(target)}", urdu, shown["forecast"],
+                            f"Day average, likely {aqi_text(shown['low'])} to {aqi_text(shown['high'])}. "
+                            + ("Final forecast." if len(kept) else "Early estimate, final after 10 PM."), advice=True)
+    picture = base64.b64encode((sc.ROOT / "design" / f"{city.lower()}.svg").read_bytes()).decode()
+    scene = (f'<img src="data:image/svg+xml;base64,{picture}" alt="{LANDMARK[city]}"><div class="haze"><div class="veil"></div>'
+             '<div class="drift a"></div><div class="drift b"></div><div class="drift c"></div></div>')
+    return (f'<section class="city {city.lower()}" style="--smoke:{smoke:.2f}"><div class="sign"><h2><span class="en">{city}</span>{ur(URDU[city])}</h2></div>'
+            f'<div class="scene">{scene}</div><div class="readings">{body}</div></section>')
+
+
+@st.fragment(run_every="10s")
+def show_cities():
+    result, failed = live()
+    log = read_log()
+    html('<div class="cities">' + "".join(city_panel(city, result, failed, log) for city in sc.CITIES) + "</div>")
+
+
+def chart(data, city, unit="AQI"):
+    """The actual air as bars (or an area for long periods) and the forecast as a line."""
+    data = data.set_index("target_date")[["forecast", "actual"]].asfreq("D").rename_axis("day").reset_index()
+    if unit == "AQI":
+        for column in ("forecast", "actual"):
+            data[column] = data[column].map(lambda v: aqi(v)[0], na_action="ignore")
+    short = len(data) <= 45
+    font = "Anek Latin, Segoe UI, sans-serif"
+    axis = alt.Axis(format="%d %b" if short else "%b %Y", grid=False, labelAngle=0, tickCount=5, domainColor="#4a5b50")
+    if short:  # date labels at noon, under the middle of their bars
+        axis.values = [alt.DateTime(year=d.year, month=d.month, date=d.day, hours=12) for d in data.day[::len(data) // 5 + 1]]
+    x = alt.X("day:T", title=None, axis=axis)
+    y_axis = alt.Axis(values=[100, 200, 300, 400, 500]) if unit == "AQI" else alt.Axis(tickCount=5)
+    y = alt.Y("actual:Q", title=unit, axis=y_axis)
+    tips = [alt.Tooltip("day:T", title="Day", format="%d %b %Y"),
+            alt.Tooltip("forecast:Q", title="Forecast", format=".0f"),
+            alt.Tooltip("actual:Q", title="Actual", format=".0f")]
+    if short:  # the middle of each day, so the line sits over its own bars
+        x = x.timeUnit("yearmonthdate").bandPosition(0.5)
+    base = alt.Chart(data).encode(x=x, tooltip=tips)
+    smog, line = "#a39478", COLORS[city]
+    air = (base.mark_bar(color=smog, width=alt.RelativeBandSize(0.72)) if short
+           else base.mark_area(color=smog, opacity=0.75)).encode(y=y)
+    says = base.encode(y=alt.Y("forecast:Q", title=unit))
+    layers = [air, says.mark_line(color="white", strokeWidth=6)] if short else [air]
+    layers.append(says.mark_line(color=line, strokeWidth=3 if short else 1.8))
+    if short:
+        layers.append(says.mark_circle(color=line, size=46, opacity=1))
+    return (alt.layer(*layers).properties(height=300)
+            .configure(font=font, background="white").configure_view(stroke=None)
+            .configure_axis(labelFont=font, titleFont=font, labelFontSize=14, titleFontSize=14, titleFontWeight="normal", labelColor="#4a5b50",
+                            titleColor="#4a5b50", gridColor="#e3e9e4", ticks=False, labelPadding=8)
+            .configure_axisY(domain=False, titleAngle=0, titleAlign="left", titleAnchor="end", titleY=-8, titleX=-34))
+
+
+def key(city):
+    return (f'<div class="key"><span><i style="background:{COLORS[city]}"></i>Forecast</span>'
+            f'<span><i class="air"></i>Actual air</span></div>')
+
+
+def two_charts(data):
+    with st.container(key="charts"):
+        for column, city in zip(st.columns(2, gap="large"), sc.CITIES):
+            rows = data[data.city == city]
+            if rows.empty:
+                continue
+            right = sum(aqi(f)[1] == aqi(a)[1] for f, a in zip(rows.forecast, rows.actual))
+            with column:
+                html(f'<div class="charthead"><h3>{city}</h3><p>Right air level on {right} of {len(rows)} days.</p>{key(city)}</div>')
+                st.altair_chart(chart(rows, city), width="stretch", theme=None)
+
+
+def forecast_page():
+    top("Forecast")
+    show_cities()
+    done = read_log().dropna(subset=["actual"])
+    replay = pd.read_csv(REPLAY, parse_dates=["target_date"])
+    last = replay.target_date.max()
+    replay = replay[replay.target_date > last - pd.Timedelta(days=30)]
+    title = f'<div class="pair"><h2>Was the forecast right?</h2>{ur("کیا پیشگوئی درست تھی؟")}</div>'
+    if len(done):
+        html(f'<div class="heading">{title}<p>Each forecast was saved before its day began.</p></div>')
+        two_charts(done[done.target_date > done.target_date.max() - pd.Timedelta(days=30)])
+    else:
+        first = replay.target_date.min()
+        html(f'<div class="heading">{title}<p>This is a replay of {first.day} {first:%b} to {last.day} {last:%b}. We worked '
+             f'these forecasts out afterwards. Forecasts saved in advance will replace them here.</p></div>')
+        two_charts(replay)
+    foot()
+
+
+def score_table():
+    scores = pd.read_csv(sc.RESULTS / "model_comparison.csv")
+    wide = scores.pivot(index="model", columns="test", values="MAE")
+    order = list(scores.model.unique())
+    chosen = json.loads((sc.RESULTS / "settings.json").read_text(encoding="utf-8"))["chosen"]
+    tests = list(scores.test.unique())
+    head = "".join(f"<th>{test[0].upper() + test[1:]}</th>" for test in tests)
+    rows = "".join(f'<tr{" class=best" if model == chosen else ""}><td>{model}{" (used here)" if model == chosen else ""}</td>'
+                   + "".join(f"<td>{wide.loc[model, test]:.1f}</td>" for test in tests) + "</tr>" for model in order)
+    return f'<div class="scroll"><table><tr><th>Model</th>{head}</tr>{rows}</table></div>'
+
+
+def details_page():
+    top("How it works")
+    html(f"""<main class="more"><section><h1>How SmogCast works</h1>
+<div class="repo"><p>All the code is public.</p><p class="go"><a href="{REPO}" target="_blank">Open SmogCast on GitHub</a></p>
+<p><a href="{REPO}/blob/main/notebooks/SmogCast.ipynb" target="_blank">Notebook with the data and charts</a></p>
+<p><a href="{REPO}/blob/main/EXPERIMENTS.md" target="_blank">What we tried, and what failed</a></p></div></section>
+<section><h2>The forecast</h2>
+<p>Each evening the model looks at recent pollution, how the day is ending, today's weather and a weather forecast for
+tomorrow. It then estimates tomorrow's average PM2.5, the fine dust that makes up most of the smog. We show that as an AQI number.</p>
+<p>The weather forecast it uses was made by the end of yesterday. Tomorrow's real weather is never used.</p></section>
+<section><h2>How far off it is</h2>
+<p>Average error in µg/m³ of PM2.5, on days the models had not learned from. Lower is better. The winter days were
+checked several times while we built this, so those numbers are slightly optimistic.</p>{score_table()}</section></main>""")
+
+    with st.container(key="replay"):
+        html('<div class="more"><h2>Replay of past days</h2><p>What the model would have said on days that had already '
+             'happened. None of this was published in advance.</p></div>')
+        periods = {"Sep to Dec 2026, live sensors": REPLAY, "Oct 2024 onwards, US monitors": sc.RESULTS / "test_predictions.csv"}
+        left, right = st.columns([2, 1])
+        path = periods[left.selectbox("Period", list(periods))]
+        city = right.selectbox("City", list(sc.CITIES))
+        replay = pd.read_csv(path, parse_dates=["target_date"]).rename(columns={"SVR": "forecast"})
+        replay = replay[replay.city == city]
+        error = (replay.forecast - replay.actual).abs().mean()
+        simple = (replay[sc.BASELINE] - replay.actual).abs().mean()
+        html(f'<p>{len(replay)} days. Average error {error:.1f} µg/m³, against {simple:.1f} for assuming tomorrow is like '
+             f'today.</p>{key(city)}')
+        st.altair_chart(chart(replay, city, "µg/m³"), width="stretch", theme=None)
+
+    log = read_log().sort_values(["target_date", "city"], ascending=[False, True])
+    rows = "".join(
+        f"<tr><td>{r.target_date:%d %b %Y}</td><td>{r.city}</td><td>{r.forecast:.0f}</td><td>{r.low:.0f} to {r.high:.0f}</td>"
+        f"<td>{'waiting' if pd.isna(r.actual) else f'{r.actual:.0f}'}</td><td>{r.issued_at:%d %b}, {clock_text(r.issued_at)}</td></tr>"
+        for r in log.itertuples())
+    table = (f'<div class="scroll"><table><tr><th>Day</th><th>City</th><th>Forecast</th><th>Likely range</th><th>Actual</th>'
+             f'<th>Saved</th></tr>{rows}</table></div>' if rows else "<p>None have been saved yet.</p>")
+    html(f"""<main class="more"><section><h2>Forecasts saved in advance</h2>
+<p>From 10 PM the page saves one forecast for the next day and never changes it. The actual value is added when the day
+is over. PM2.5 in µg/m³.</p>{table}</section>
+<section><h2>Sources</h2><ul>
+<li>PM2.5 now: Pakistan Air Quality Initiative sensors, through <a href="https://openaq.org" target="_blank">OpenAQ</a></li>
+<li>PM2.5 history: US diplomatic monitors in Lahore and Islamabad, through OpenAQ</li>
+<li>Weather: <a href="https://open-meteo.com" target="_blank">Open-Meteo.com</a> (CC BY 4.0), from Copernicus ERA5, the Japan
+Meteorological Agency and other weather services</li>
+<li>AQI scale: US EPA 2024, for PM2.5 only. Other apps may use other scales, sensors or hours.</li></ul></section>
+<section><h2>What to be careful about</h2><ul>
+<li>This is a student project, not an official warning.</li>
+<li>The live sensors are low-cost. After our correction they are typically off by about 30%.</li>
+<li>The worst smog days in Lahore tend to be forecast too low.</li>
+<li>The likely range for a forecast held on 8 of 10 days in our replay.</li></ul></section></main>""")
+    foot()
 
 
 def page():
-    st.set_page_config(page_title="SmogCast", page_icon="🌫️", layout="wide")
-    st.title("SmogCast")
-    st.write("Air quality now, and a forecast for tomorrow, in Lahore and Islamabad.")
-    # The live part is slow, so it fills in after the rest of the page is shown.
-    live, track, rest = st.container(), st.container(), st.container()
-    with rest:
-        show_replay()
-    with live:
-        show_live()
-    with track:
-        show_track_record()
-
-
-def show_live():
-    try:
-        current, clock = cached_update()
-    except Exception as error:  # the rest of the page still works without live data
-        st.error(f"Live data is not available right now ({type(error).__name__}). Please try again later.")
-        return
-    log = read_log()
-    for column, (city, reading) in zip(st.columns(2), current.items()):
-        with column, st.container(border=True):
-            st.subheader(city)
-            left, right = st.columns(2)
-            pm, spread = reading["pm25"], reading["spread"]
-            left.metric("AQI now (estimate)", aqi_text(pm))
-            left.markdown(chip(pm), unsafe_allow_html=True)
-            left.caption(f"Likely between {aqi_text(pm / spread)} and {aqi_text(pm * spread)}. "
-                         f"PM2.5 about {pm:.0f} µg/m³. "
-                         f"Hour ending {reading['time']:%d %b, %I:%M %p}, {reading['sensors']} sensors.")
-            if clock - reading["time"] > pd.Timedelta(hours=6):
-                left.warning("These readings are more than 6 hours old.")
-            tomorrow = clock.normalize() + pd.Timedelta(days=1)
-            kept = log[(log.city == city) & (log.target_date == tomorrow)]
-            shown = kept.iloc[0] if len(kept) else reading.get("forecast")
-            if shown is None:
-                right.info("No forecast right now, because some of the data it needs is missing.")
-                continue
-            right.metric(f"Forecast for {tomorrow:%a %d %b}", f"AQI {aqi_text(shown['forecast'])}")
-            right.markdown(chip(shown["forecast"]), unsafe_allow_html=True)
-            right.caption(f"Average for the day, PM2.5 about {shown['forecast']:.0f} µg/m³. "
-                          f"8 in 10 days should land between AQI {aqi_text(shown['low'])} and {aqi_text(shown['high'])}. "
-                          + (f"Saved {shown['issued_at']:%d %b, %I:%M %p}." if len(kept)
-                             else "Early estimate. The final one is saved after 10 PM."))
-
-    st.info("**How sure are these numbers?** The live sensors are low-cost. After our correction they are "
-            "typically off by about 30%, so treat the AQI as an estimate and look at the range.")
-
-
-def show_track_record():
-    log = read_log()
-    st.header("Track record: forecasts saved before the day")
-    st.write("Each forecast here was written down before its day began and has not been changed since. "
-             "The actual value comes from the corrected live sensors.")
-    if log.empty:
-        st.write("No forecasts have been saved yet. The first will be saved after 10 PM.")
-    else:
-        done = log.dropna(subset=["actual"])
-        if done.empty:
-            st.write("No forecast day has finished yet, so there is nothing to compare so far.")
-        for city, rows in done.groupby("city"):
-            st.markdown(f"**{city}** (average error {errors(rows)} µg/m³ over {len(rows)} days)")
-            st.altair_chart(chart(rows, city, "Actual (live sensors)"), width="stretch")
-        table = log.sort_values(["target_date", "city"], ascending=[False, True])
-        st.dataframe(table[["target_date", "city", "forecast", "low", "high", "actual", "issued_at"]].assign(
-            target_date=table.target_date.dt.strftime("%d %b %Y"),
-            issued_at=table.issued_at.dt.strftime("%d %b %Y, %I:%M %p"),
-            actual=table.actual.map(lambda v: "waiting" if pd.isna(v) else f"{v:.1f}")).rename(columns={
-                "target_date": "Day", "city": "City", "forecast": "Forecast PM2.5", "low": "Low", "high": "High",
-                "actual": "Actual PM2.5", "issued_at": "Saved at"}), hide_index=True, width="stretch")
-
-
-def show_replay():
-    st.header("Replay of past days (not real forecasts)")
-    st.warning("A replay shows what the model **would have** said on days that had already happened. "
-               "The model had not learned from these days, but nothing here was published in advance.")
-    choices = {"September to December 2026, live sensors": (REPLAY, "Actual (live sensors)"),
-               "October 2024 onwards, US monitors": (sc.RESULTS / "test_predictions.csv", "Actual (US monitor)")}
-    left, right = st.columns([2, 1])
-    choice = left.selectbox("Period", list(choices))
-    city = right.selectbox("City", list(sc.CITIES))
-    path, actual_name = choices[choice]
-    replay = pd.read_csv(path, parse_dates=["target_date"]).rename(columns={"SVR": "forecast"})
-    replay = replay[replay.city == city]
-    st.altair_chart(chart(replay, city, f"{actual_name}"), width="stretch")
-    simple = (replay[sc.BASELINE] - replay.actual).abs().mean()
-    st.caption(f"Replay, {len(replay)} days. Average error {errors(replay)} µg/m³, against {simple:.1f} for simply "
-               f"assuming tomorrow is like today.")
-
-    st.header("About")
-    st.markdown(
-        "- This is a course project, not an official warning. The worst smog days tend to be underestimated.\n"
-        "- The forecast uses recent pollution, today's weather, and a weather forecast for tomorrow made by the end of "
-        "yesterday. It never uses tomorrow's actual weather.\n"
-        "- AQI uses the US EPA 2024 PM2.5 scale. Other apps may use other scales, sensors or hours.\n"
-        "- PM2.5: Pakistan Air Quality Initiative sensors and US diplomatic monitors, through OpenAQ. "
-        "Weather data by [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0), from Copernicus ERA5, the Japan "
-        "Meteorological Agency and other weather services.")
+    st.set_page_config(page_title="SmogCast: air in Lahore and Islamabad", page_icon="🌫️", layout="wide")
+    st.html(sc.ROOT / "design" / "style.css")
+    st.navigation([st.Page(forecast_page, title="Forecast", default=True),
+                   st.Page(details_page, title="How it works", url_path="how-it-works")], position="hidden").run()
 
 
 if __name__ == "__main__":

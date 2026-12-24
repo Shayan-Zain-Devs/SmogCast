@@ -1,6 +1,10 @@
 [theme]
 base = "light"
-primaryColor = "#257de0"
+primaryColor = "#01411c"
+textColor = "#10261a"
+secondaryBackgroundColor = "#e6eee8"
+baseRadius = "none"
+font = "Anek Latin:https://fonts.googleapis.com/css2?family=Anek+Latin:wdth,wght@75..125,400..800&display=swap, sans-serif"
 
 [browser]
 gatherUsageStats = false
