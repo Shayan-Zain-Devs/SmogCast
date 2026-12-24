@@ -2,7 +2,7 @@
 
 /* One palette for the whole site.
    green: the flag. mustard: Punjab's sarson fields. brick: Badshahi Mosque.
-   blue: Multani tiles. smog: the haze, and the actual air in the charts. */
+   blue: Multani tiles. smog: the actual air in the charts. */
 :root {
   --green: #01411c; --leaf: #0c6b3c; --mustard: #f3b61f; --brick: #a8321e;
   --blue: #1d5fa6; --smog: #a39478; --white: #ffffff; --ink: #10261a; --soft: #4a5b50; --line: #cdd6cf;
@@ -28,7 +28,7 @@
 .sc a:focus-visible { outline: 3px solid var(--mustard); outline-offset: 3px; }
 
 /* Header, with a strip of tilework under it */
-.top { background: var(--green); color: var(--white); padding: 14px var(--edge) 10px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 32px; }
+.top { background: var(--green); color: var(--white); padding: 6px var(--edge) 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 32px; }
 .sc .top .name { font-size: 1.75rem; font-weight: 800; font-stretch: 88%; text-decoration: none; }
 .top nav { display: flex; gap: 28px; }
 .sc .top nav a { font-size: 1.125rem; font-weight: 500; text-decoration: none; padding: 8px 0 4px; border-bottom: 3px solid transparent; }
@@ -38,29 +38,18 @@
 /* The two cities */
 .cities { display: grid; grid-template-columns: 1fr 1fr; }
 .city { display: flex; flex-direction: column; min-width: 0; }
-.sign { display: flex; justify-content: space-between; align-items: center; padding: 0 var(--edge) 22px; min-height: 172px; }
-.lahore .sign { background: color-mix(in srgb, var(--smog) calc(var(--smoke) * 42%), var(--mustard)); color: var(--green); }
-.islamabad .sign { background: color-mix(in srgb, var(--smog) calc(var(--smoke) * 42%), var(--blue)); color: var(--white); }
+.sign { display: flex; justify-content: space-between; align-items: center; padding: 0 var(--edge) 16px; height: 104px; }
+.lahore .sign { background: var(--mustard); color: var(--green); }
+.islamabad .sign { background: var(--blue); color: var(--white); }
 .sc .sign h2 { display: contents; }
-.sign .en { font-size: clamp(2.25rem, 4.4vw, 4rem); font-weight: 700; font-stretch: 88%; line-height: 1; }
-.sc .sign [lang="ur"] { font-size: clamp(2.5rem, 4.8vw, 4.25rem); font-weight: 700; line-height: 1.9; white-space: nowrap; }
-.scene { height: clamp(210px, 27vw, 400px); overflow: hidden; }
-.scene { position: relative; margin-top: -1px; }
-.scene img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center bottom; }
-.lahore .scene { background: var(--mustard); }
-.islamabad .scene { background: var(--blue); }
-.haze { position: absolute; inset: 0; animation: gather 1.8s ease-out; }
-.haze .veil { position: absolute; inset: 0; background: var(--smog); opacity: calc(var(--smoke) * .42); }
-.haze .drift { position: absolute; width: 46%; height: 8%; border-radius: 99px; background: #c9bda3; opacity: calc(var(--smoke) * .92); animation: drift 38s ease-in-out infinite alternate; }
-.haze .drift::before { content: ""; position: absolute; left: 24%; top: -55%; width: 45%; height: 100%; border-radius: 99px; background: inherit; }
-.haze .a { left: -5%; top: 38%; }
-.haze .b { left: 60%; top: 53%; animation-duration: 52s; animation-direction: alternate-reverse; }
-.haze .c { left: 16%; top: 73%; animation-duration: 45s; }
-@keyframes drift { from { transform: translateX(-34px); } to { transform: translateX(34px); } }
-@keyframes gather { from { opacity: 0; } }
+.sign .en { font-size: clamp(2.1rem, 3vw, 3rem); font-weight: 700; font-stretch: 88%; line-height: 1; }
+.sc .sign [lang="ur"] { font-size: clamp(2.1rem, 2.6vw, 2.5rem); font-weight: 700; line-height: 1.9; white-space: nowrap; }
+.sc .photo { display: block; width: 100%; aspect-ratio: 3.2; object-fit: cover; }
+.lahore .photo { object-position: 50% 24%; }
+.islamabad .photo { object-position: 50% 50%; }
 
 .readings { display: grid; grid-template-columns: 1fr 1fr; flex: 1; }
-.reading { padding: 22px clamp(16px, 2vw, 32px) 28px; border-bottom: 1px solid var(--line); }
+.reading { padding: 12px clamp(16px, 2vw, 32px) 24px; border-bottom: 1px solid var(--line); }
 .reading:first-child { padding-left: var(--edge); }
 .reading + .reading, .city + .city .readings { border-left: 1px solid var(--line); }
 .sc .when { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-weight: 600; line-height: 1.2; }
@@ -97,7 +86,7 @@
 .more section + section { margin-top: 48px; }
 .sc .more h2 { font-size: 1.75rem; font-weight: 700; font-stretch: 92%; line-height: 1.2; margin-bottom: 12px; }
 .more p, .more li { max-width: 68ch; }
-.sc .more p + p { margin-top: 12px; }
+.sc .more p + p, .sc .more ul + p { margin-top: 12px; }
 .sc .more ul { list-style: square; padding-left: 1.2em; }
 .more li + li { margin-top: 8px; }
 .more li::marker { color: var(--brick); }
@@ -114,13 +103,12 @@
 @media (max-width: 760px) {
   .cities { grid-template-columns: 1fr; }
   .city + .city .readings { border-left: 0; }
-  .sign { min-height: 124px; padding-bottom: 14px; }
+  .sign { height: 92px; }
   .sc .when { min-height: 2.6em; }
   .st-key-charts [data-testid="stHorizontalBlock"] { gap: 0; }
-  .scene { height: 52vw; }
+  .sc .photo { aspect-ratio: 2; }
   .sc .level, .sc .when { font-size: 1.125rem; }
   .sc .advice { font-size: 1rem; }
   .heading { padding-top: 40px; }
   .sc .heading > p { margin-top: 10px; }
 }
-@media (prefers-reduced-motion: reduce) { .haze, .haze .drift { animation: none; } }

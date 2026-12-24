@@ -8,7 +8,6 @@ monitors the model learned from (results/pm25_corrections.json). A forecast is
 saved once, before its day begins, and never changed. Only the actual value is
 added later. Saved forecasts: data/live_forecasts.csv
 """
-import base64
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -241,7 +240,7 @@ def update():
 
 
 # -------------------------------------------------------------------- page
-# Colours and lettering are in design/style.css, the city scenes in design/*.svg.
+# Colours and lettering are in design/style.css, the city photos in static/.
 
 @st.cache_resource
 def live_state():
@@ -312,8 +311,8 @@ def reading(when, when_urdu, pm25, note, advice=False):
 
 
 def city_panel(city, result, failed, log):
-    """The city's name and scene, with the air now and tomorrow under it."""
-    smoke, today = 0.0, now().normalize()
+    """The city's name and photo, with the air now and tomorrow under it."""
+    today = now().normalize()
     if result is None:
         body = ("The live sensors are not answering. We will try again in a few minutes." if failed
                 else "Reading the sensors. This takes about a minute and a half.")
@@ -322,7 +321,6 @@ def city_panel(city, result, failed, log):
         current, clock = result
         info = current[city]
         pm, spread, taken = info["pm25"], info["spread"], info["time"]
-        smoke = min(1.0, pm / 225)  # the scene is fully hazy when the air is hazardous
         old = now() - taken > pd.Timedelta(hours=6)
         body = reading("Last reading" if old else "Now", "آخری پیمائش" if old else "ابھی", pm,
                        f"Estimate, {clock_text(taken)}{', ' + day_text(taken) if old else ''}. "
@@ -338,11 +336,8 @@ def city_panel(city, result, failed, log):
             body += reading(f"{when}, {day_text(target)}", urdu, shown["forecast"],
                             f"Day average, likely {aqi_text(shown['low'])} to {aqi_text(shown['high'])}. "
                             + ("Final forecast." if len(kept) else "Early estimate, final after 10 PM."), advice=True)
-    picture = base64.b64encode((sc.ROOT / "design" / f"{city.lower()}.svg").read_bytes()).decode()
-    scene = (f'<img src="data:image/svg+xml;base64,{picture}" alt="{LANDMARK[city]}"><div class="haze"><div class="veil"></div>'
-             '<div class="drift a"></div><div class="drift b"></div><div class="drift c"></div></div>')
-    return (f'<section class="city {city.lower()}" style="--smoke:{smoke:.2f}"><div class="sign"><h2><span class="en">{city}</span>{ur(URDU[city])}</h2></div>'
-            f'<div class="scene">{scene}</div><div class="readings">{body}</div></section>')
+    return (f'<section class="city {city.lower()}"><div class="sign"><h2><span class="en">{city}</span>{ur(URDU[city])}</h2></div>'
+            f'<img class="photo" src="app/static/{city.lower()}.jpg" alt="{LANDMARK[city]}"><div class="readings">{body}</div></section>')
 
 
 @st.fragment(run_every="10s")
@@ -480,6 +475,10 @@ is over. PM2.5 in µg/m³.</p>{table}</section>
 <li>Weather: <a href="https://open-meteo.com" target="_blank">Open-Meteo.com</a> (CC BY 4.0), from Copernicus ERA5, the Japan
 Meteorological Agency and other weather services</li>
 <li>AQI scale: US EPA 2024, for PM2.5 only. Other apps may use other scales, sensors or hours.</li></ul></section>
+<section><h2>Photos</h2><ul>
+<li><a href="https://commons.wikimedia.org/w/index.php?curid=42177066" target="_blank">Badshahi Mosque, Lahore</a>, by Zaki Imtiaz</li>
+<li><a href="https://commons.wikimedia.org/w/index.php?curid=43343063" target="_blank">Faisal Mosque, Islamabad</a>, by Ahmad Haq</li></ul>
+<p>Both are from Wikimedia Commons, cropped, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank">CC BY-SA 4.0</a>.</p></section>
 <section><h2>What to be careful about</h2><ul>
 <li>This is a student project, not an official warning.</li>
 <li>The live sensors are low-cost. After our correction they are typically off by about 30%.</li>
