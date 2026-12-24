@@ -6,5 +6,8 @@ secondaryBackgroundColor = "#e6eee8"
 baseRadius = "none"
 font = "Anek Latin:https://fonts.googleapis.com/css2?family=Anek+Latin:wdth,wght@75..125,400..800&display=swap, sans-serif"
 
+[server]
+enableStaticServing = true
+
 [browser]
 gatherUsageStats = false

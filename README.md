@@ -2,7 +2,7 @@
 
 SmogCast forecasts tomorrow's average PM2.5 (fine particle pollution) for Lahore and Islamabad, Pakistan.
 
-`smogcast.py` downloads the data, cleans and merges it, and trains and compares five models. `webpage.py` is the webpage: a simple page with the air now, tomorrow's forecast and how past forecasts did, and a second page on how it works. Its look is in `design/`.
+`smogcast.py` downloads the data, cleans and merges it, and trains and compares five models. `webpage.py` is the webpage: a simple page with the air now, tomorrow's forecast and how past forecasts did, and a second page on how it works. Its look is in `design/` and its photos are in `static/`.
 
 - [EXPERIMENTS.md](EXPERIMENTS.md) tells the story of what we tried, what helped and what did not.
 - [notebooks/SmogCast.ipynb](notebooks/SmogCast.ipynb) explains the data and models with charts.
@@ -20,6 +20,8 @@ SmogCast forecasts tomorrow's average PM2.5 (fine particle pollution) for Lahore
 - **PM2.5:** hourly readings from the US diplomatic monitors, through OpenAQ
 - **Weather:** Copernicus ERA5, through [Open-Meteo](https://open-meteo.com) (CC BY 4.0)
 - **Weather forecasts:** Japan Meteorological Agency GSM, through Open-Meteo (CC BY 4.0)
+
+**Photos** (cropped, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), from Wikimedia Commons): [Badshahi Mosque](https://commons.wikimedia.org/w/index.php?curid=42177066) by Zaki Imtiaz and [Faisal Mosque](https://commons.wikimedia.org/w/index.php?curid=43343063) by Ahmad Haq.
 
 A prediction is made at the end of today. It uses pollution and weather up to today, including how the evening is going, and a forecast of tomorrow's weather that had been issued by the end of yesterday. Tomorrow's actual weather is never used, because that would be data leakage.
 
