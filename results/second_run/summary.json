@@ -1,0 +1,109 @@
+{
+  "chosen_model": "SVR",
+  "chosen_by": "lowest validation MAE, before looking at the test",
+  "validation_MAE": {
+    "Tomorrow = today": 19.16362937062937,
+    "Ridge": 15.969800291000178,
+    "KNN": 18.119327139312464,
+    "SVR": 15.31119098542773,
+    "Random Forest": 15.682614853421747,
+    "MLP": 15.909888203770095
+  },
+  "settings": {
+    "Ridge": {
+      "alpha": 10
+    },
+    "KNN": {
+      "n_neighbors": 10,
+      "p": 1
+    },
+    "SVR": {
+      "C": 30,
+      "epsilon": 0.05,
+      "gamma": 0.001
+    },
+    "Random Forest": {
+      "max_features": 0.66,
+      "min_samples_leaf": 5
+    },
+    "MLP": {
+      "alpha": 10,
+      "hidden_layer_sizes": [
+        32
+      ],
+      "learning_rate_init": 0.001
+    }
+  },
+  "feature_set": {
+    "Ridge": "with weather forecast",
+    "KNN": "with weather forecast",
+    "SVR": "with weather forecast",
+    "Random Forest": "with weather forecast",
+    "MLP": "with weather forecast"
+  },
+  "features": [
+    "log_pm_today",
+    "log_pm_lag1",
+    "log_pm_lag2",
+    "log_pm_lag3",
+    "log_pm_lag7",
+    "log_pm_mean3",
+    "log_pm_mean7",
+    "rain_sum_3d_mm",
+    "season_sin",
+    "season_cos",
+    "is_lahore",
+    "temp_mean_c",
+    "temp_min_c",
+    "temp_max_c",
+    "humidity_mean_pct",
+    "dew_point_mean_c",
+    "rain_sum_mm",
+    "pressure_mean_hpa",
+    "wind_speed_mean_ms",
+    "wind_speed_max_ms",
+    "wind_u_mean_ms",
+    "wind_v_mean_ms",
+    "mixing_height_mean_m",
+    "mixing_height_min_m",
+    "mixing_height_max_m",
+    "next_temp_mean_c",
+    "next_temp_min_c",
+    "next_temp_max_c",
+    "next_humidity_mean_pct",
+    "next_rain_sum_mm",
+    "next_pressure_mean_hpa",
+    "next_wind_speed_mean_ms",
+    "next_wind_speed_max_ms",
+    "next_wind_u_mean_ms",
+    "next_wind_v_mean_ms"
+  ],
+  "training_rows": 2692,
+  "test_MAE_minus_chosen_with_95pct_interval": {
+    "Tomorrow = today": {
+      "difference": 5.10546061130979,
+      "low": 1.1491389053671053,
+      "high": 8.68880392570196
+    },
+    "Ridge": {
+      "difference": 1.6430261314118138,
+      "low": 0.14798696184953045,
+      "high": 3.577235804535173
+    },
+    "KNN": {
+      "difference": 6.134474479144582,
+      "low": 2.2660538908049634,
+      "high": 10.919293143817827
+    },
+    "Random Forest": {
+      "difference": 1.3733533988720483,
+      "low": -0.30322042170420815,
+      "high": 3.2814034189286523
+    },
+    "MLP": {
+      "difference": 2.2102801262417455,
+      "low": -0.056080274449153256,
+      "high": 5.001811786903138
+    }
+  }
+}

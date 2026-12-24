@@ -68,17 +68,17 @@ BASELINE = "Tomorrow = today"
 
 # ---------------------------------------------------------------- download
 
-def get_json(url, headers=None):
+def get_json(url, headers=None, attempts=5):
     request = urllib.request.Request(url, headers={"User-Agent": "python-client", **(headers or {})})
-    for attempt in range(5):
+    for attempt in range(attempts):
         try:
             with urllib.request.urlopen(request, timeout=90) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
-            if error.code not in (408, 429) and error.code < 500 or attempt == 4:
+            if error.code not in (408, 429) and error.code < 500 or attempt == attempts - 1:
                 raise RuntimeError(f"HTTP {error.code} from {urllib.parse.urlsplit(url).netloc}") from None
         except (urllib.error.URLError, TimeoutError, ConnectionError):
-            if attempt == 4:
+            if attempt == attempts - 1:
                 raise
         time.sleep(15 * (attempt + 1))
 
@@ -89,7 +89,7 @@ def year_ranges():
             for year in range(int(START[:4]), int(today[:4]) + 1)]
 
 
-def openaq_hours(job):
+def openaq_hours(job, attempts=5):
     sensor, (start, end), key = job
     rows, page = [], 1
     while True:
@@ -97,7 +97,7 @@ def openaq_hours(job):
             "limit": 1000, "page": page, "datetime_from": f"{start}T00:00:00+05:00",
             "datetime_to": f"{pd.Timestamp(end) + pd.Timedelta(days=1):%Y-%m-%d}T00:00:00+05:00"})
         results = get_json(f"https://api.openaq.org/v3/sensors/{sensor}/hours?{query}",
-                           {"X-API-Key": key})["results"]
+                           {"X-API-Key": key}, attempts)["results"]
         rows += [(sensor, r["period"]["datetimeFrom"]["local"], r["value"]) for r in results]
         if len(results) < 1000:
             return rows
