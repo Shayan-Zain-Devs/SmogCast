@@ -1,0 +1,8 @@
+# Secrets (API keys)
+.env
+.env.*
+
+# Downloaded data, including the NASA FIRMS files in data/raw/fires
+data/
+
+__pycache__/
