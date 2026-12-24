@@ -1,7 +1,7 @@
 """SmogCast webpage: current air quality, tomorrow's forecast, and a track record.
 
     streamlit run webpage.py     open the page
-    python webpage.py            only save tomorrow's forecast (run after 6 pm)
+    python webpage.py            only save tomorrow's forecast (run after 10 pm)
 
 Live readings come from low-cost PAQI sensors, corrected to the scale of the US
 monitors the model learned from (results/pm25_corrections.json). A forecast is
@@ -23,7 +23,7 @@ import smogcast as sc
 LOG = sc.DATA / "live_forecasts.csv"
 LOG_COLUMNS = ["city", "target_date", "issued_at", "pm25_last_24h", "forecast", "low", "high", "actual"]
 REPLAY = sc.RESULTS / "live_replay.csv"
-SAVE_FROM_HOUR = 18  # earlier forecasts are shown but not saved
+SAVE_FROM_HOUR = 22  # earlier forecasts are shown but not saved, because they are less accurate
 VARIABLES = ["temperature_2m", "relative_humidity_2m", "precipitation",
              "surface_pressure", "wind_speed_10m", "wind_direction_10m"]
 COLORS = {"Lahore": "#f47230", "Islamabad": "#257de0"}
@@ -58,6 +58,28 @@ def corrected(table, correction, axis=1):
     """Median of the sensors on the US monitor scale. Needs at least 3 sensors."""
     median = table.median(axis=axis).where(table.notna().sum(axis=axis) >= 3)
     return np.exp(correction["a"]) * median ** correction["b"]
+
+
+def last_day(sensors, correction, end):
+    """The 24 hours before a moment, and its last three hours compared with them."""
+    window = sensors[(sensors.index >= end - pd.Timedelta(hours=24)) & (sensors.index < end)]
+    late = window[window.index >= end - pd.Timedelta(hours=3)]
+    whole = window.mean().where(window.count() >= 18)
+    late = late.mean().where((late.count() >= 2) & whole.notna())
+    level, late = corrected(pd.DataFrame([whole, late]), correction)
+    return level, np.log(late / level)
+
+
+def late_ratio(sensors, correction, end):
+    """How today is ending, as if it were already midnight.
+
+    Pollution has a daily rhythm, so a reading before midnight is adjusted by
+    how the same hour compared with midnight on the past days.
+    """
+    midnight = end.normalize()
+    usual = [last_day(sensors, correction, midnight - pd.Timedelta(days=d))[1]
+             - last_day(sensors, correction, end - pd.Timedelta(days=d + 1))[1] for d in range(7)]
+    return last_day(sensors, correction, end)[1] + np.nanmean(usual)
 
 
 def fetch_sensors(corrections, start):
@@ -100,7 +122,8 @@ def match_era5(live, era5):
         now_, past = live.loc[city], era5.loc[city]
         gap = (past - now_).rolling("60D", min_periods=20).mean().shift(7, freq="D").reindex(now_.index)
         fixed = now_ + gap
-        fixed["rain_sum_mm"] = now_["rain_sum_mm"]
+        rain = fixed.columns[fixed.columns.str.contains("rain")]
+        fixed[rain] = now_[rain]
         for column in fixed.columns[fixed.columns.str.contains("speed|mixing")]:
             fixed[column] = fixed[column].clip(lower=0)
         cities.append(fixed.assign(city=city).reset_index())
@@ -157,16 +180,17 @@ def update():
         hourly = corrected(sensors, correction).dropna()
         by_day = sensors.groupby(sensors.index.normalize())
         days = corrected(by_day.mean().where(by_day.count() >= 18), correction)
-        last_24h = sensors[sensors.index > hourly.index[-1] - pd.Timedelta(hours=24)]
-        last_24h = corrected(last_24h.mean().where(last_24h.count() >= 18).to_frame().T, correction).iloc[0]
+        end = hourly.index[-1] + pd.Timedelta(hours=1)
+        last_24h, _ = last_day(sensors, correction, end)
         spread = np.exp(correction["chained_log_rmse"])
-        current[city] = {"time": hourly.index[-1] + pd.Timedelta(hours=1), "pm25": hourly.iloc[-1],
+        current[city] = {"time": end, "pm25": hourly.iloc[-1],
                          "sensors": int(sensors.loc[hourly.index[-1]].notna().sum()),
                          "last_24h": last_24h, "spread": spread}
         finished = days[days.index < today].dropna()
         # Today is not over, so the last 24 hours stand in for it.
         daily.append(pd.concat([finished, pd.Series({today: last_24h})]).rename("pm25")
-                     .rename_axis("date").reset_index().assign(city=city))
+                     .rename_axis("date").reset_index().assign(
+                         city=city, late_log_ratio=late_ratio(sensors, correction, end)))
         if clock.hour >= 3 or today - finished.index.max() > pd.Timedelta(days=1):
             rows = (log.city == city) & log.actual.isna()
             log.loc[rows, "actual"] = log.target_date[rows].map(finished.round(1))
@@ -280,7 +304,7 @@ def show_live():
             right.caption(f"Average for the day, PM2.5 about {shown['forecast']:.0f} µg/m³. "
                           f"8 in 10 days should land between AQI {aqi_text(shown['low'])} and {aqi_text(shown['high'])}. "
                           + (f"Saved {shown['issued_at']:%d %b, %I:%M %p}." if len(kept)
-                             else "Early estimate. The final one is saved after 6 PM."))
+                             else "Early estimate. The final one is saved after 10 PM."))
 
     st.info("**How sure are these numbers?** The live sensors are low-cost. After our correction they are "
             "typically off by about 30%, so treat the AQI as an estimate and look at the range.")
@@ -292,7 +316,7 @@ def show_track_record():
     st.write("Each forecast here was written down before its day began and has not been changed since. "
              "The actual value comes from the corrected live sensors.")
     if log.empty:
-        st.write("No forecasts have been saved yet. The first will be saved after 6 PM.")
+        st.write("No forecasts have been saved yet. The first will be saved after 10 PM.")
     else:
         done = log.dropna(subset=["actual"])
         if done.empty:
@@ -313,7 +337,7 @@ def show_replay():
     st.header("Replay of past days (not real forecasts)")
     st.warning("A replay shows what the model **would have** said on days that had already happened. "
                "The model had not learned from these days, but nothing here was published in advance.")
-    choices = {"March to December 2026, live sensors": (REPLAY, "Actual (live sensors)"),
+    choices = {"September to December 2026, live sensors": (REPLAY, "Actual (live sensors)"),
                "October 2024 onwards, US monitors": (sc.RESULTS / "test_predictions.csv", "Actual (US monitor)")}
     left, right = st.columns([2, 1])
     choice = left.selectbox("Period", list(choices))

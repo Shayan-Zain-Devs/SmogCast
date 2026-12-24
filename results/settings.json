@@ -4,7 +4,7 @@
     "alpha": 10
   },
   "KNN": {
-    "n_neighbors": 20,
+    "n_neighbors": 10,
     "p": 1
   },
   "SVR": {
