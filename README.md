@@ -21,27 +21,28 @@ SmogCast forecasts tomorrow's average PM2.5 (fine particle pollution) for Lahore
 - **Weather:** Copernicus ERA5, through [Open-Meteo](https://open-meteo.com) (CC BY 4.0)
 - **Weather forecasts:** Japan Meteorological Agency GSM, through Open-Meteo (CC BY 4.0)
 
-A prediction is made at the end of today. It uses pollution and weather up to today, and a forecast of tomorrow's weather that had been issued by the end of yesterday. Tomorrow's actual weather is never used, because that would be data leakage.
+A prediction is made at the end of today. It uses pollution and weather up to today, including how the evening is going, and a forecast of tomorrow's weather that had been issued by the end of yesterday. Tomorrow's actual weather is never used, because that would be data leakage.
 
 ## Models
 
-Every model shares the same steps: scaling, filling gaps from similar days, and learning the logarithm of PM2.5. Settings and the final model are chosen on October 2021 to September 2024, training only on earlier days each time.
+Every model shares the same steps: scaling, filling gaps from similar days, and learning the logarithm of PM2.5. Very unhealthy days count double while learning, except in KNN, which has no such option. Settings and the final model are chosen on October 2021 to September 2024, training only on earlier days each time.
 
 Average error (MAE, in µg/m³; lower is better):
 
 | Model | Tuning years | Test: winter 2024-25, both cities | Test: following year, Islamabad |
 |---|---|---|---|
 | Tomorrow = today | 19.16 | 35.15 | 10.14 |
-| Ridge | 16.06 | 31.56 | 8.97 |
-| KNN | 18.10 | 35.86 | 10.35 |
-| **SVR (chosen)** | **15.41** | **29.98** | **7.91** |
-| Random Forest | 15.90 | 32.58 | 8.32 |
-| MLP | 15.94 | 32.71 | 10.01 |
+| Ridge | 14.78 | 27.08 | 8.13 |
+| KNN | 17.95 | 35.52 | 10.58 |
+| **SVR (chosen)** | **14.27** | **25.11** | **7.66** |
+| Random Forest | 15.49 | 30.98 | 7.96 |
+| MLP | 14.66 | 27.81 | 9.03 |
 
 ## Limits
 
 - This is a course project, not an official air quality forecast.
 - Winter 2024-25 has been scored several times during development, so treat those numbers as slightly optimistic.
-- The gap between SVR and the next best models is small.
+- SVR's lead over Ridge and MLP is not certain.
+- The worst smog days in Lahore are still forecast too low.
 - Lahore's US monitor stopped in February 2025, so there is no later Lahore test yet.
 - Satellite crop fire counts (NASA FIRMS, NOAA-20) were tested and did not improve the forecasts, so they are left out.

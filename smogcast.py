@@ -2,12 +2,13 @@
 
     python smogcast.py download    fetch the data (needs OPENAQ_API_KEY in .env)
     python smogcast.py train       tune, compare and save the five models
+    python smogcast.py tune        only show tuning errors, for trying ideas
 
 When a prediction is made, and what it may use
 ----------------------------------------------
 A prediction is made at the end of today, for the average of tomorrow. It uses
-  * PM2.5 up to today,
-  * today's weather,
+  * PM2.5 up to today, including its last three hours,
+  * today's weather, including the evening,
   * the forecast of tomorrow's weather, taken 48 hours before each hour, so
     all of it was issued by the end of yesterday.
 Tomorrow's actual weather is never used, because that would be data leakage.
@@ -42,6 +43,7 @@ from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVR
+from sklearn.utils.validation import has_fit_parameter
 
 ROOT = Path(__file__).resolve().parent
 DATA, RESULTS, MODELS = ROOT / "data", ROOT / "results", ROOT / "models"
@@ -141,10 +143,17 @@ def daily_weather(hours, prefix=""):
     wanted = {prefix + k: v for k, v in wanted.items() if v[0] in hours}
     groups = hours.groupby(["city", "date"])
     daily = groups.agg(**wanted)
+    if not prefix:  # 6 pm to midnight shows how today is ending
+        evening = hours[hours.time.str[11:13] >= "18"].groupby(["city", "date"])
+        daily["evening_log_wind"] = np.log(evening.wind_speed_10m.mean().clip(lower=0.1))
+        daily["evening_log_rain"] = np.log1p(evening.precipitation.sum())
+        daily["evening_temp_c"] = evening.temperature_2m.mean()
+        daily["evening_humidity_pct"] = evening.relative_humidity_2m.mean()
+        daily["evening_log_mixing_height"] = np.log(evening[mixing].mean())
     if mixing in hours:  # Open-Meteo has no ERA5 mixing height for early 2024
         columns = [c for c in daily if "mixing_height" in c]
         daily.loc[groups[mixing].count() < 24, columns] = np.nan
-    return daily[groups.size() == 24].round(2)
+    return daily[groups.size() == 24].round(3)
 
 
 def download():
@@ -177,19 +186,26 @@ def download():
 # ------------------------------------------------------- clean and prepare
 
 def clean_pm25(hours, min_hours=18, stuck_hours=12):
-    """Daily means per city, without stuck, zero or clearly faulty readings."""
+    """Daily means per city, without stuck, zero or clearly faulty readings.
+
+    late_log_ratio compares the last three hours of the day with the whole day.
+    It is above zero when pollution was rising as the day ended.
+    """
     hours = hours.dropna(subset="pm25").sort_values(["sensor_id", "time_local"])
     run = hours.groupby("sensor_id").pm25.diff().ne(0).cumsum()
     run_length = hours.groupby(run).pm25.transform("size")
     hours = hours[(run_length < stuck_hours) & (hours.pm25 > 0)]
-    days = hours.groupby(["sensor_id", pd.to_datetime(hours.time_local.str[:10])]).pm25.agg(["mean", "size"])
+    keys = [hours.sensor_id, pd.to_datetime(hours.time_local.str[:10])]
+    late = hours.pm25.where(hours.time_local.str[11:13] >= "21").groupby(keys).agg(["mean", "count"])
+    days = hours.pm25.groupby(keys).agg(["mean", "size"])
+    late = np.log(late["mean"].where(late["count"] >= 2) / days["mean"])
     days = days.loc[days["size"] >= min_hours, "mean"]
 
     cities = {}
     for city, info in CITIES.items():
-        series = days[info["sensors"][0]]
+        series, ending = days[info["sensors"][0]], late[info["sensors"][0]]
         for backup in info["sensors"][1:]:
-            series = series.combine_first(days[backup])
+            series, ending = series.combine_first(days[backup]), ending.combine_first(late[backup])
         series = series.sort_index()
         # Three or more days in a row below 20% of the 31-day median is a fault,
         # such as Lahore reading 8 every day in early February 2020. The day on
@@ -198,8 +214,8 @@ def clean_pm25(hours, min_hours=18, stuck_hours=12):
         spell = low.groupby(low.ne(low.shift()).cumsum()).transform("size")
         bad = low & (spell >= 3)
         bad |= bad.shift(1, fill_value=False) | bad.shift(-1, fill_value=False)
-        cities[city] = series[~bad]
-    return pd.concat(cities, names=["city", "date"]).rename("pm25").round(2).reset_index()
+        cities[city] = pd.DataFrame({"pm25": series[~bad].round(2), "late_log_ratio": ending.round(4)}).dropna(subset="pm25")
+    return pd.concat(cities, names=["city", "date"]).reset_index()
 
 
 def load_merged():
@@ -268,6 +284,13 @@ FIVE_MODELS = {  # model, and the settings to try
 }
 
 
+def day_weights(model, target):
+    """Days above 125.4 (very unhealthy) count double, for models that allow it."""
+    if not has_fit_parameter(model, "sample_weight"):
+        return {}
+    return {"model__sample_weight": np.where(target > 125.4, 2.0, 1.0)}
+
+
 def tuning_splits(dates):
     return [(np.flatnonzero(dates < start), np.flatnonzero((dates >= start) & (dates < end)))
             for start, end in TUNING_YEARS]
@@ -279,7 +302,7 @@ def scores(actual, predicted):
             "R2": 1 - (error ** 2).sum() / ((actual - np.mean(actual)) ** 2).sum()}
 
 
-def train():
+def train(score_test=True):
     warnings.filterwarnings("ignore", category=ConvergenceWarning)
     table = add_features(load_merged())
     columns = feature_columns(table)
@@ -297,7 +320,7 @@ def train():
         search = GridSearchCV(build_pipeline(model),
                               {f"regressor__model__{k}": v for k, v in grid.items()},
                               cv=splits, scoring="neg_mean_absolute_error", n_jobs=6)
-        search.fit(past[columns], past.target)
+        search.fit(past[columns], past.target, **day_weights(model, past.target))
         fitted[name] = search.best_estimator_
         settings[name] = {k.split("__")[-1]: v for k, v in search.best_params_.items()}
         # Fold scores weighted by their number of days, so each day counts once.
@@ -306,6 +329,8 @@ def train():
         predictions[name] = fitted[name].predict(test[columns])
         print(f"{name}: tuning MAE {tuning_mae[name]:.2f} {settings[name]}", flush=True)
 
+    if not score_test:
+        return
     winter = predictions[predictions.target_date <= TEST_END]
     periods = {"winter 2024-25, both cities": winter,
                "winter 2024-25, Lahore": winter[winter.city == "Lahore"],
@@ -325,12 +350,13 @@ def train():
     predictions.round(2).to_csv(RESULTS / "test_predictions.csv", index=False)
     (RESULTS / "settings.json").write_text(json.dumps({"chosen": best, **settings}, indent=2), encoding="utf-8")
     # The saved model is refitted on every day, including the test period.
-    joblib.dump({"name": best, "features": columns, "model": clone(fitted[best]).fit(rows[columns], rows.target),
+    final = clone(fitted[best]).fit(rows[columns], rows.target, **day_weights(FIVE_MODELS[best][0], rows.target))
+    joblib.dump({"name": best, "features": columns, "model": final,
                  "trained_through": str(rows.target_date.max().date())}, MODELS / "smogcast.joblib")
 
 
 if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) == 2 else ""
-    if command not in ("download", "train"):
-        raise SystemExit("Usage: python smogcast.py download | train")
-    {"download": download, "train": train}[command]()
+    if command not in ("download", "train", "tune"):
+        raise SystemExit("Usage: python smogcast.py download | train | tune")
+    {"download": download, "train": train, "tune": lambda: train(score_test=False)}[command]()
