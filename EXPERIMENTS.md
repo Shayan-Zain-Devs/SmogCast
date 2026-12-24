@@ -23,6 +23,7 @@ How the forecasts changed, step by step: what we tried, why, and whether it help
 | 5 | Other architectures and blends | 15.31 at best | not scored | No meaningful gain |
 | 6 | Satellite crop fires | 15.44 to 15.48 | 29.67 to 30.10 | No gain |
 | 7 | How the day is ending, and bad days count double | **14.27** | **25.11** | **Helped a lot** |
+| 8 | Peshawar's history as extra training data | 14.13 to 14.17 | not scored | Too small to be sure, not used |
 
 ## Step 1: first models
 
@@ -132,7 +133,7 @@ How the forecasts changed, step by step: what we tried, why, and whether it help
 | Gradient boosting | 15.67 | Compared with 14.28 |
 | Gaussian process | 14.81 | Compared with 14.28 |
 | Average of SVR and Ridge | 14.26 | No real gain over 14.28 |
-| Peshawar as extra training days | 14.13 to 14.17 | Small gain over 14.28, not used yet. Worth another look |
+| Peshawar as extra training days | 14.13 to 14.17 | Small gain over 14.28. Tested properly in step 8 |
 
 We tried many variations, so differences of about 0.1 may be luck. We kept only changes that helped more than one model or clearly helped severe days.
 
@@ -162,6 +163,23 @@ We tried many variations, so differences of about 0.1 may be luck. We kept only 
 | Islamabad | 99 | 6.2 | 7.2 |
 
 **The catch:** the forecast must be made late in the evening. On the tuning years, making it with readings up to 6 pm gives an error of 16.3, up to 10 pm 14.7, and up to midnight 14.3. The webpage therefore saves its forecast from 10 pm.
+
+## Step 8: Peshawar as extra training data
+
+**Why:** we have only about 2,700 training days. Peshawar's US monitor adds about 1,300 days from a nearby city with similar smog.
+**What:** add Peshawar's days to the training data only, counting fully or half. Tuning errors are still measured only on Lahore and Islamabad. The other models keep their step 7 settings, and SVR was tuned again, which picked the same settings.
+
+| Model | Without | Half weight | Full weight |
+|---|---|---|---|
+| Ridge | 14.79 | 14.85 | 14.91 |
+| KNN (cannot use weights) | 17.91 | 17.70 | 17.70 |
+| SVR | 14.28 | 14.17 | **14.13** |
+| Random Forest | 15.52 | 15.41 | 15.32 |
+| MLP | 14.77 | 15.01 | 15.11 |
+
+This test used its own copy of the inputs, so the "Without" column differs from step 7 by up to 0.1.
+
+**Result:** SVR gained 0.15 at best, with a 95% range of -0.09 to 0.40, so it could be luck. Ridge and MLP got worse, and severe days did not improve (45.3 against 44.8). We left Peshawar out and did not score the winter test.
 
 ## Where the recorded results are
 
