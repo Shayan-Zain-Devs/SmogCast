@@ -5,4 +5,7 @@
 # Downloaded data, including the NASA FIRMS files in data/raw/fires
 data/
 
+# Made by "python smogcast.py train"
+models/
+
 __pycache__/

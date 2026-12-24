@@ -1,0 +1,11 @@
+model,features,validation_MAE,settings
+Ridge,today only,17.514,{'alpha': 1}
+Ridge,with weather forecast,15.97,{'alpha': 10}
+KNN,today only,19.261,"{'n_neighbors': 20, 'p': 1}"
+KNN,with weather forecast,18.119,"{'n_neighbors': 10, 'p': 1}"
+SVR,today only,16.694,"{'C': 30, 'epsilon': 0.05, 'gamma': 0.003}"
+SVR,with weather forecast,15.311,"{'C': 30, 'epsilon': 0.05, 'gamma': 0.001}"
+Random Forest,today only,17.333,"{'max_features': 0.66, 'min_samples_leaf': 5}"
+Random Forest,with weather forecast,15.683,"{'max_features': 0.66, 'min_samples_leaf': 5}"
+MLP,today only,17.748,"{'alpha': 10, 'hidden_layer_sizes': (32,), 'learning_rate_init': 0.001}"
+MLP,with weather forecast,15.91,"{'alpha': 10, 'hidden_layer_sizes': (32,), 'learning_rate_init': 0.001}"

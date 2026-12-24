@@ -1,0 +1,92 @@
+{
+  "chosen_model": "SVR",
+  "chosen_by": "lowest validation MAE, before looking at the test",
+  "validation_MAE": {
+    "Tomorrow = today": 19.108564459930314,
+    "Ridge": 17.560761070239696,
+    "KNN": 19.359868203275926,
+    "SVR": 16.93224753177581,
+    "Random Forest": 17.346188187833963,
+    "MLP": 17.642829826470074
+  },
+  "settings": {
+    "Ridge": {
+      "alpha": 10
+    },
+    "KNN": {
+      "n_neighbors": 20,
+      "p": 1
+    },
+    "SVR": {
+      "C": 3,
+      "epsilon": 0.05,
+      "gamma": 0.01
+    },
+    "Random Forest": {
+      "max_features": 0.66,
+      "min_samples_leaf": 10
+    },
+    "MLP": {
+      "alpha": 10,
+      "hidden_layer_sizes": [
+        32
+      ],
+      "learning_rate_init": 0.005
+    }
+  },
+  "features": [
+    "log_pm_today",
+    "log_pm_lag1",
+    "log_pm_lag2",
+    "log_pm_lag3",
+    "log_pm_lag7",
+    "log_pm_mean3",
+    "log_pm_mean7",
+    "rain_sum_3d_mm",
+    "season_sin",
+    "season_cos",
+    "is_lahore",
+    "temp_mean_c",
+    "temp_min_c",
+    "temp_max_c",
+    "humidity_mean_pct",
+    "dew_point_mean_c",
+    "rain_sum_mm",
+    "pressure_mean_hpa",
+    "wind_speed_mean_ms",
+    "wind_speed_max_ms",
+    "wind_u_mean_ms",
+    "wind_v_mean_ms",
+    "mixing_height_mean_m",
+    "mixing_height_min_m",
+    "mixing_height_max_m"
+  ],
+  "training_rows": 2708,
+  "test_MAE_minus_chosen_with_95pct_interval": {
+    "Tomorrow = today": {
+      "difference": 1.1098503353046223,
+      "low": -3.3332042680580933,
+      "high": 5.181728150973339
+    },
+    "Ridge": {
+      "difference": -0.8581889505513546,
+      "low": -4.05542286126142,
+      "high": 2.4336838491090753
+    },
+    "KNN": {
+      "difference": 4.341718829908289,
+      "low": 0.2258322738709265,
+      "high": 9.144427643819345
+    },
+    "Random Forest": {
+      "difference": 1.5760455661284807,
+      "low": -1.1181870308610031,
+      "high": 4.178224612999287
+    },
+    "MLP": {
+      "difference": 1.6302412576719258,
+      "low": -2.03976560938107,
+      "high": 5.7035783316916815
+    }
+  }
+}

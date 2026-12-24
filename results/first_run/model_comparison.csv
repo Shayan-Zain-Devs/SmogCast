@@ -1,0 +1,25 @@
+period,city,model,validation_MAE,days,MAE,RMSE,R2,bias
+winter 2024-25,both,Tomorrow = today,19.109,278,35.149,59.237,0.704,-0.349
+winter 2024-25,both,Ridge,17.561,278,33.181,57.567,0.72,-12.229
+winter 2024-25,both,KNN,19.36,278,38.381,64.837,0.645,-9.964
+winter 2024-25,both,SVR,16.932,278,34.039,54.591,0.748,-7.744
+winter 2024-25,both,Random Forest,17.346,278,35.615,59.743,0.699,-13.383
+winter 2024-25,both,MLP,17.643,278,35.67,61.919,0.676,-21.307
+winter 2024-25,Islamabad,Tomorrow = today,19.109,140,16.094,23.873,0.572,-0.163
+winter 2024-25,Islamabad,Ridge,17.561,140,14.425,21.099,0.666,-4.408
+winter 2024-25,Islamabad,KNN,19.36,140,17.012,25.308,0.519,-5.456
+winter 2024-25,Islamabad,SVR,16.932,140,14.927,21.8,0.643,-5.571
+winter 2024-25,Islamabad,Random Forest,17.346,140,15.794,22.299,0.627,-4.564
+winter 2024-25,Islamabad,MLP,17.643,140,15.828,22.757,0.611,-8.493
+winter 2024-25,Lahore,Tomorrow = today,19.109,138,54.48,80.566,0.487,-0.539
+winter 2024-25,Lahore,Ridge,17.561,138,52.209,78.894,0.508,-20.162
+winter 2024-25,Lahore,KNN,19.36,138,60.06,88.425,0.382,-14.537
+winter 2024-25,Lahore,SVR,16.932,138,53.428,74.306,0.564,-9.949
+winter 2024-25,Lahore,Random Forest,17.346,138,55.724,81.767,0.472,-22.33
+winter 2024-25,Lahore,MLP,17.643,138,55.799,84.841,0.431,-34.307
+Feb 2025 to Feb 2026,Islamabad,Tomorrow = today,19.109,323,10.138,14.393,0.823,0.113
+Feb 2025 to Feb 2026,Islamabad,Ridge,17.561,323,9.028,12.83,0.859,-3.547
+Feb 2025 to Feb 2026,Islamabad,KNN,19.36,323,10.816,15.352,0.799,-4.165
+Feb 2025 to Feb 2026,Islamabad,SVR,16.932,323,8.363,11.684,0.883,-1.665
+Feb 2025 to Feb 2026,Islamabad,Random Forest,17.346,323,9.108,13.248,0.85,-2.168
+Feb 2025 to Feb 2026,Islamabad,MLP,17.643,323,10.151,14.204,0.828,-5.718

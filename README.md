@@ -2,14 +2,18 @@
 
 SmogCast forecasts tomorrow's average PM2.5 (fine particle pollution) for Lahore and Islamabad, Pakistan.
 
-Everything is in one file, `smogcast.py`. It downloads the data, cleans and merges it, and trains and compares five models.
+`smogcast.py` downloads the data, cleans and merges it, and trains and compares five models. `webpage.py` shows the air quality now, tomorrow's forecast, and how past forecasts did.
+
+- [EXPERIMENTS.md](EXPERIMENTS.md) tells the story of what we tried, what helped and what did not.
+- [notebooks/SmogCast.ipynb](notebooks/SmogCast.ipynb) explains the data and models with charts.
 
 ## How to run it
 
-1. Install Python 3.11 and the libraries: `pip install numpy pandas scikit-learn joblib`
+1. Install Python 3.11 and the libraries: `pip install numpy pandas scikit-learn joblib streamlit altair`
 2. Get a free key from [OpenAQ](https://openaq.org) and put it in a file named `.env`: `OPENAQ_API_KEY=your-key`
 3. `python smogcast.py download`
 4. `python smogcast.py train`
+5. `streamlit run webpage.py`
 
 ## Data
 
@@ -40,4 +44,4 @@ Average error (MAE, in µg/m³; lower is better):
 - Winter 2024-25 has been scored several times during development, so treat those numbers as slightly optimistic.
 - The gap between SVR and the next best models is small.
 - Lahore's US monitor stopped in February 2025, so there is no later Lahore test yet.
-- Crop fire data is not included yet.
+- Satellite crop fire counts (NASA FIRMS, NOAA-20) were tested and did not improve the forecasts, so they are left out.
