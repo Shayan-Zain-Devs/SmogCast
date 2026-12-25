@@ -289,7 +289,7 @@ These errors are not comparable with 14.27, because they cover fewer days. In th
 
 - **Islamabad's hazardous days cannot be warned of.** There were only 3 in the tuning years and the test winter, and every rule missed all of them.
 - **Be careful:** the method was chosen on the tuning years, but the winter and the replay had been looked at in earlier steps.
-- It is not on the webpage yet.
+- The webpage shows the chance for each city, using the same code (`past_misses` and `chance_above` in `smogcast.py`). Lahore is warned of hazardous days and Islamabad of very unhealthy ones. The chance is saved every night with the forecast.
 
 ## Where the recorded results are
 

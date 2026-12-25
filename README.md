@@ -31,6 +31,8 @@ A prediction is made at the end of today. It uses pollution and weather up to to
 
 Every model shares the same steps: scaling, filling gaps from similar days, and learning the logarithm of PM2.5. Very unhealthy days count double while learning, except in KNN, which has no such option. Settings and the final model are chosen on October 2021 to September 2024, training only on earlier days each time.
 
+The page also warns of very polluted days. The chance comes from how far off the model's past forecasts were, and the warning starts at 25% (step 12 in `EXPERIMENTS.md`). `python -m unittest discover tests` checks this part.
+
 Average error (MAE, in µg/m³; lower is better):
 
 | Model | Tuning years | Test: winter 2024-25, both cities | Test: following year, Islamabad |

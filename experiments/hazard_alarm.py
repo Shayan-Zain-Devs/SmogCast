@@ -10,7 +10,6 @@ import sys
 import warnings
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.ensemble import RandomForestClassifier
@@ -24,26 +23,13 @@ from sklearn.svm import SVR
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import smogcast as sc
 
-LEVELS = {"Hazardous": 225.4, "Very unhealthy or worse": 125.4}
-# With honest chances, an alarm from 25% is right when a missed day is three times as bad as a false alarm.
-ALARM_FROM = 0.25
+LEVELS = {"Hazardous": sc.ALARM_LEVELS["chance_hazardous"], "Very unhealthy or worse": sc.ALARM_LEVELS["chance_very_unhealthy"]}
+ALARM_FROM = sc.ALARM_FROM
 MODEL = sc.build_pipeline(SVR(C=30, epsilon=0.05, gamma=0.001))  # the settings chosen in step 7
 
 
 def fit_svr(rows, columns):
     return clone(MODEL).fit(rows[columns], rows.target, **sc.day_weights(SVR(), rows.target))
-
-
-def past_misses(rows, columns):
-    """How far off SVR was, as log ratios, on the last year of these rows, learning only from the days before it."""
-    cut = rows.target_date.max() - pd.Timedelta(days=365)
-    old, last = rows[rows.target_date < cut], rows[rows.target_date >= cut]
-    return np.log(last.target.to_numpy() / fit_svr(old, columns).predict(last[columns]))
-
-
-def chance_above(forecast, misses, level):
-    """The share of past misses that would carry this forecast over the level."""
-    return (np.log(np.asarray(forecast))[:, None] + misses > np.log(level)).mean(axis=1)
 
 
 def alarm_scores(data, where, level_name):
@@ -71,9 +57,9 @@ def main():
     for learn, check in sc.tuning_splits(past.target_date):
         old, new = past.iloc[learn], past.iloc[check]
         part = new[["city", "target_date", "target"]].assign(today=new.pm25, forecast=fit_svr(old, columns).predict(new[columns]))
-        misses = past_misses(old, columns)
+        misses = sc.past_misses(MODEL, old, columns)
         for name, level in LEVELS.items():
-            part[name] = chance_above(part.forecast, misses, level)
+            part[name] = sc.chance_above(part.forecast, misses, level)
             for label, model in (("Logistic regression", LogisticRegression(C=0.03, max_iter=3000)),
                                  ("Random Forest", RandomForestClassifier(500, min_samples_leaf=5, n_jobs=6, random_state=sc.SEED))):
                 classifier = make_pipeline(StandardScaler(), KNNImputer(n_neighbors=10), model)
@@ -100,7 +86,7 @@ def main():
         print(name, "\n" + check.round(2).to_string())
 
     # The chosen method on days that played no part in choosing it.
-    misses = past_misses(past, columns)
+    misses = sc.past_misses(MODEL, past, columns)
     test = rows[(rows.target_date >= sc.TEST_START) & (rows.target_date <= sc.TEST_END)]
     winter = test[["city", "target_date", "target"]].assign(today=test.pm25, forecast=fit_svr(past, columns).predict(test[columns]))
     replay = pd.read_csv(sc.RESULTS / "live_replay.csv").rename(columns={"actual": "target", sc.BASELINE: "today"}).dropna()
@@ -108,7 +94,7 @@ def main():
     for where, data in (("tuning years", tuning), ("winter 2024-25", winter), ("live replay 2026", replay)):
         for name, level in LEVELS.items():
             if where != "tuning years":
-                data[name] = chance_above(data.forecast, misses, level)
+                data[name] = sc.chance_above(data.forecast, misses, level)
             results += alarm_scores(data, where, name)
     results = pd.DataFrame(results)
     print("\n" + results.to_string(index=False))
