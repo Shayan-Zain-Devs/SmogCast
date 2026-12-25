@@ -330,6 +330,12 @@ def chance_above(forecast, misses, level):
     return (np.log(np.asarray(forecast, dtype=float))[:, None] + misses > np.log(level)).mean(axis=1)
 
 
+def likely_range(forecast, misses):
+    """Where the middle 80% of past misses would put the actual value."""
+    low, high = np.exp(np.quantile(misses, [0.1, 0.9]))
+    return forecast * low, forecast * high
+
+
 def train(score_test=True):
     warnings.filterwarnings("ignore", category=ConvergenceWarning)
     table = add_features(load_merged())
@@ -379,7 +385,7 @@ def train(score_test=True):
     (RESULTS / "settings.json").write_text(json.dumps({"chosen": best, **settings}, indent=2), encoding="utf-8")
     # The saved model is refitted on every day, including the test period.
     final = clone(fitted[best]).fit(rows[columns], rows.target, **day_weights(FIVE_MODELS[best][0], rows.target))
-    # The alarm's misses come from the days before the test, when both cities still had a US monitor.
+    # The misses, for the likely range and the alarm, come from the days before the test, when both cities still had a US monitor.
     joblib.dump({"name": best, "features": columns, "model": final, "misses": past_misses(fitted[best], past, columns),
                  "trained_through": str(rows.target_date.max().date())}, MODELS / "smogcast.joblib")
 
