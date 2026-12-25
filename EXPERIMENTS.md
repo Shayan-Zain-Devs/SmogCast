@@ -26,6 +26,7 @@ How the forecasts changed, step by step: what we tried, why, and whether it help
 | 8 | Peshawar's history as extra training data | 14.13 to 14.17 | not scored | Too small to be sure, not used |
 | 10 | An estimate of tomorrow's mixing height | 14.34 to 14.38 | not scored | No gain, not used |
 | 11 | CAMS pollution forecast, optimistic check | see step 11 | not scored | Small at best, not used |
+| 12 | An alarm for hazardous days | unchanged | unchanged | **Catches more bad days**, with more false alarms |
 
 ## Step 1: first models
 
@@ -259,6 +260,37 @@ These errors are not comparable with 14.27, because they cover fewer days. In th
 
 **Result:** CAMS carries a little new information: the change it expects has a correlation of 0.23 with SVR's misses in Lahore and 0.17 in Islamabad. But even this optimistic check gains about 2% at best. We did not use it. With the full archive from 2015 a model could learn more, so this does not rule CAMS out.
 
+## Step 12: an alarm for very polluted days
+
+**Why:** the forecast is too low on the worst days, so a rule like "warn when the forecast passes the limit" misses some of them.
+**What:** give the chance that tomorrow passes a level, and warn from 25%. That is the right point if a missed day is three times as bad as a false alarm. We set it from that reasoning and did not tune it.
+
+**Which method:** we compared two new classifiers with a simple idea: take SVR's forecast and see how often its past misses would carry it over the level. The simple idea had the lowest error in the chances (Brier score, lower is better), so no new model is needed.
+
+| Method | Hazardous (above 225.4) | Very unhealthy or worse (above 125.4) |
+|---|---|---|
+| SVR with its past misses | **0.0164** | **0.0339** |
+| Logistic regression | 0.0187 | 0.0385 |
+| Random Forest | 0.0194 | 0.0377 |
+
+**Are the chances honest?** Mostly. For "very unhealthy or worse", days given 25 to 50% came true 35% of the time, and days above 75% came true 96%. For "hazardous", days given 25 to 50% came true 60% of the time, but there were only 20 of them.
+
+**Days caught, with false alarms in brackets:**
+
+| Level and city | Data | Bad days | Forecast above the limit | Alarm from 25% | Same as today |
+|---|---|---|---|---|---|
+| Hazardous, Lahore | Tuning years | 113 | 98 (22) | **110** (28) | 94 (17) |
+| Hazardous, Lahore | Winter 2024-25 | 55 | 49 (9) | **54** (17) | 44 (11) |
+| Hazardous, Lahore | Live replay 2026 | 9 | 5 (3) | **9** (8) | 5 (4) |
+| Very unhealthy or worse, Islamabad | Tuning years | 56 | 45 (11) | **50** (34) | 44 (11) |
+| Very unhealthy or worse, Islamabad | Winter 2024-25 | 24 | 15 (6) | **20** (13) | 16 (8) |
+
+**Result:** the alarm catches more bad days in every row, at the cost of more false alarms. The forecast itself did not change.
+
+- **Islamabad's hazardous days cannot be warned of.** There were only 3 in the tuning years and the test winter, and every rule missed all of them.
+- **Be careful:** the method was chosen on the tuning years, but the winter and the replay had been looked at in earlier steps.
+- It is not on the webpage yet.
+
 ## Where the recorded results are
 
 - Step 1: `results/first_run`
@@ -269,3 +301,4 @@ These errors are not comparable with 14.27, because they cover fewer days. In th
 - Step 9: `results/time_of_day.csv` and, for the live sensors, `results/time_of_day_live.csv`
 - Step 10: `results/mixing_height.csv`, made by `experiments/mixing_height.py`
 - Step 11: `results/cams_forecast.csv`, made by `experiments/cams_forecast.py`
+- Step 12: `results/hazard_methods.csv` and `results/hazard_alarm.csv`, made by `experiments/hazard_alarm.py`
