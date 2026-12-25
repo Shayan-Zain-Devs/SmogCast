@@ -1,0 +1,26 @@
+model,inputs,tuning_MAE,severe_days_MAE,gain,gain_low,gain_high
+Ridge,now,14.78,52.06,0.0,0.0,0.0
+Ridge,"actual height (leaks, upper limit only)",14.55,50.36,0.23,-0.04,0.5
+Ridge,forecast details,14.73,52.56,0.05,-0.1,0.2
+Ridge,estimated height,14.71,52.58,0.07,-0.03,0.17
+Ridge,details and estimate,14.64,53.11,0.15,-0.01,0.31
+KNN,now,17.95,51.38,0.0,0.0,0.0
+KNN,"actual height (leaks, upper limit only)",17.74,50.22,0.21,-0.1,0.51
+KNN,forecast details,17.97,57.85,-0.02,-0.53,0.46
+KNN,estimated height,17.78,53.31,0.17,-0.37,0.66
+KNN,details and estimate,18.05,58.69,-0.1,-0.67,0.46
+SVR,now,14.27,44.77,0.0,0.0,0.0
+SVR,"actual height (leaks, upper limit only)",13.99,46.17,0.29,-0.09,0.66
+SVR,forecast details,14.38,48.01,-0.1,-0.42,0.19
+SVR,estimated height,14.37,47.38,-0.1,-0.32,0.11
+SVR,details and estimate,14.34,49.49,-0.07,-0.44,0.31
+Random Forest,now,15.5,52.05,0.0,0.0,0.0
+Random Forest,"actual height (leaks, upper limit only)",15.39,52.82,0.11,-0.03,0.24
+Random Forest,forecast details,15.55,54.58,-0.05,-0.26,0.13
+Random Forest,estimated height,15.55,53.56,-0.05,-0.22,0.12
+Random Forest,details and estimate,15.62,54.88,-0.12,-0.38,0.11
+MLP,now,14.66,49.88,0.0,0.0,0.0
+MLP,"actual height (leaks, upper limit only)",14.33,48.13,0.33,-0.12,0.83
+MLP,forecast details,14.68,51.61,-0.02,-0.32,0.27
+MLP,estimated height,14.78,49.1,-0.12,-0.46,0.25
+MLP,details and estimate,14.88,53.63,-0.22,-0.61,0.15

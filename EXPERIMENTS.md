@@ -24,6 +24,7 @@ How the forecasts changed, step by step: what we tried, why, and whether it help
 | 6 | Satellite crop fires | 15.44 to 15.48 | 29.67 to 30.10 | No gain |
 | 7 | How the day is ending, and bad days count double | **14.27** | **25.11** | **Helped a lot** |
 | 8 | Peshawar's history as extra training data | 14.13 to 14.17 | not scored | Too small to be sure, not used |
+| 10 | An estimate of tomorrow's mixing height | 14.34 to 14.38 | not scored | No gain, not used |
 
 ## Step 1: first models
 
@@ -226,6 +227,22 @@ It picked the cleanest quarter correctly on 64% of winter days in Lahore and 72%
 
 **Result:** useful for Lahore nights and mornings: "likely" came true 83% and 75% of the time. Islamabad has little fog to learn from and is much weaker. The page says "likely" only where that came true at least 6 times in 10. The reports come from the airports, so the motorway can be different.
 
+## Step 10: tomorrow's mixing height
+
+**Why:** mixing height, how far up the air mixes, has the strongest weather link to smog, but the model only sees today's value.
+**The problem:** Open-Meteo has no archive of mixing height forecasts made 48 hours ahead, in any of the 13 model options we checked. NOAA keeps older GFS files from 2021, which we did not try because they are very large and miss the first training years.
+**What:** we first measured the upper limit by giving the models tomorrow's actual mixing height. That is data leakage, so it is only a test and never a candidate. Then we tried two honest versions, both made from the 48-hour-old forecasts we already use: cloud, wind and warming by time of day, and an estimate of mixing height learned from them on earlier days. Every model was tuned again for each version.
+
+| Model | Now | Actual height (leaks) | Forecast details | Estimated height | Both |
+|---|---|---|---|---|---|
+| Ridge | 14.78 | 14.55 | 14.73 | 14.71 | 14.64 |
+| KNN | 17.95 | 17.74 | 17.97 | 17.78 | 18.05 |
+| SVR | **14.27** | 13.99 | 14.38 | 14.37 | 14.34 |
+| Random Forest | 15.50 | 15.39 | 15.55 | 15.55 | 15.62 |
+| MLP | 14.66 | 14.33 | 14.68 | 14.78 | 14.88 |
+
+**Result:** no gain. SVR got slightly worse with every honest version, and severe days did not improve (47.4 to 49.5 against 44.8). Even the actual mixing height would gain SVR only 0.29, with a 95% range of -0.09 to 0.66, and it does not help severe days. A better forecast of it is therefore unlikely to be worth the work. The model did not change and the winter test was not scored.
+
 ## Where the recorded results are
 
 - Step 1: `results/first_run`
@@ -234,3 +251,4 @@ It picked the cleanest quarter correctly on 64% of winter days in Lahore and 72%
 - Step 7, replay on live sensors: `results/live_replay.csv`
 - Step 7, the current model: `results/model_comparison.csv` and `results/test_predictions.csv`
 - Step 9: `results/time_of_day.csv` and, for the live sensors, `results/time_of_day_live.csv`
+- Step 10: `results/mixing_height.csv`, made by `experiments/mixing_height.py`
