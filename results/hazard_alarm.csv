@@ -1,0 +1,37 @@
+data,level,city,rule,days,bad_days,caught,false_alarms
+tuning years,Hazardous,Islamabad,forecast above the level,805,2,0,0
+tuning years,Hazardous,Islamabad,chance of 25% or more,805,2,0,0
+tuning years,Hazardous,Islamabad,same as today,805,2,0,2
+tuning years,Hazardous,Lahore,forecast above the level,625,113,98,22
+tuning years,Hazardous,Lahore,chance of 25% or more,625,113,110,28
+tuning years,Hazardous,Lahore,same as today,625,113,94,17
+tuning years,Very unhealthy or worse,Islamabad,forecast above the level,805,56,45,11
+tuning years,Very unhealthy or worse,Islamabad,chance of 25% or more,805,56,50,34
+tuning years,Very unhealthy or worse,Islamabad,same as today,805,56,44,11
+tuning years,Very unhealthy or worse,Lahore,forecast above the level,625,214,190,16
+tuning years,Very unhealthy or worse,Lahore,chance of 25% or more,625,214,201,37
+tuning years,Very unhealthy or worse,Lahore,same as today,625,214,184,28
+winter 2024-25,Hazardous,Islamabad,forecast above the level,140,1,0,0
+winter 2024-25,Hazardous,Islamabad,chance of 25% or more,140,1,0,0
+winter 2024-25,Hazardous,Islamabad,same as today,140,1,0,1
+winter 2024-25,Hazardous,Lahore,forecast above the level,138,55,49,9
+winter 2024-25,Hazardous,Lahore,chance of 25% or more,138,55,54,17
+winter 2024-25,Hazardous,Lahore,same as today,138,55,44,11
+winter 2024-25,Very unhealthy or worse,Islamabad,forecast above the level,140,24,15,6
+winter 2024-25,Very unhealthy or worse,Islamabad,chance of 25% or more,140,24,20,13
+winter 2024-25,Very unhealthy or worse,Islamabad,same as today,140,24,16,8
+winter 2024-25,Very unhealthy or worse,Lahore,forecast above the level,138,114,112,9
+winter 2024-25,Very unhealthy or worse,Lahore,chance of 25% or more,138,114,114,14
+winter 2024-25,Very unhealthy or worse,Lahore,same as today,138,114,106,7
+live replay 2026,Hazardous,Islamabad,forecast above the level,99,0,0,0
+live replay 2026,Hazardous,Islamabad,chance of 25% or more,99,0,0,0
+live replay 2026,Hazardous,Islamabad,same as today,99,0,0,0
+live replay 2026,Hazardous,Lahore,forecast above the level,99,9,5,3
+live replay 2026,Hazardous,Lahore,chance of 25% or more,99,9,9,8
+live replay 2026,Hazardous,Lahore,same as today,99,9,5,4
+live replay 2026,Very unhealthy or worse,Islamabad,forecast above the level,99,0,0,0
+live replay 2026,Very unhealthy or worse,Islamabad,chance of 25% or more,99,0,0,4
+live replay 2026,Very unhealthy or worse,Islamabad,same as today,99,0,0,0
+live replay 2026,Very unhealthy or worse,Lahore,forecast above the level,99,53,50,6
+live replay 2026,Very unhealthy or worse,Lahore,chance of 25% or more,99,53,53,8
+live replay 2026,Very unhealthy or worse,Lahore,same as today,99,53,46,6

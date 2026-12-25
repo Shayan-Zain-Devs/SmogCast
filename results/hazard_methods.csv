@@ -1,0 +1,7 @@
+level,method,brier,average_precision
+Hazardous,SVR with its past misses,0.0164,0.9314
+Hazardous,Logistic regression,0.0187,0.9215
+Hazardous,Random Forest,0.0194,0.9203
+Very unhealthy or worse,SVR with its past misses,0.0339,0.9535
+Very unhealthy or worse,Logistic regression,0.0385,0.95
+Very unhealthy or worse,Random Forest,0.0377,0.9487
