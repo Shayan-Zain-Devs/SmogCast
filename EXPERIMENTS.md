@@ -368,7 +368,7 @@ SVR with its present settings, extra days counting fully:
 **Result:** every version with sensor days did a little better, but the gain could be luck: 0.16 when they count fully, with a 95% range of -0.13 to 0.49. It is worth repeating after this winter, when the sensors will have seen a whole smog season.
 
 - The sensors are converted to the US scale with data up to 5 December 2026, which overlaps these days. Every version shares that.
-- Four or five of Lahore's 35 sensors could not be downloaded.
+- Five of Lahore's 35 sensors could not be downloaded.
 
 ## Where the recorded results are
 
