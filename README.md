@@ -9,7 +9,7 @@ SmogCast forecasts tomorrow's average PM2.5 (fine particle pollution) for Lahore
 
 ## How to run it
 
-1. Install Python 3.11 and the libraries: `pip install numpy pandas scikit-learn joblib streamlit altair`
+1. Install Python 3.11 and the libraries: `pip install -r requirements.txt`
 2. Get a free key from [OpenAQ](https://openaq.org) and put it in a file named `.env`: `OPENAQ_API_KEY=your-key`
 3. `python smogcast.py download`
 4. `python smogcast.py train`
@@ -31,7 +31,9 @@ A prediction is made at the end of today. It uses pollution and weather up to to
 
 Every model shares the same steps: scaling, filling gaps from similar days, and learning the logarithm of PM2.5. Very unhealthy days count double while learning, except in KNN, which has no such option. Settings and the final model are chosen on October 2021 to September 2024, training only on earlier days each time.
 
-The page also warns of very polluted days. The chance comes from how far off the model's past forecasts were, and the warning starts at 25% (step 12 in `EXPERIMENTS.md`). `python -m unittest discover tests` checks this part.
+The page also warns of very polluted days. The chance comes from how far off the model's past forecasts were, and the warning starts at 25% (step 12 in `EXPERIMENTS.md`).
+
+`python -m unittest discover tests` checks the warning, the likely range, the data cleaning, and that later days never change an earlier forecast's inputs.
 
 Average error (MAE, in µg/m³; lower is better):
 
