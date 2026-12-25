@@ -25,6 +25,7 @@ How the forecasts changed, step by step: what we tried, why, and whether it help
 | 7 | How the day is ending, and bad days count double | **14.27** | **25.11** | **Helped a lot** |
 | 8 | Peshawar's history as extra training data | 14.13 to 14.17 | not scored | Too small to be sure, not used |
 | 10 | An estimate of tomorrow's mixing height | 14.34 to 14.38 | not scored | No gain, not used |
+| 11 | CAMS pollution forecast, optimistic check | see step 11 | not scored | Small at best, not used |
 
 ## Step 1: first models
 
@@ -230,7 +231,7 @@ It picked the cleanest quarter correctly on 64% of winter days in Lahore and 72%
 ## Step 10: tomorrow's mixing height
 
 **Why:** mixing height, how far up the air mixes, has the strongest weather link to smog, but the model only sees today's value.
-**The problem:** Open-Meteo has no archive of mixing height forecasts made 48 hours ahead, in any of the 13 model options we checked. NOAA keeps older GFS files from 2021, which we did not try because they are very large and miss the first training years.
+**The problem:** Open-Meteo has no archive of mixing height forecasts made 48 hours ahead, in any of the 13 model options we checked. NOAA keeps older GFS files from 2021, which are very large and miss the first training years. The Copernicus Atmosphere Data Store lists mixing height in its CAMS forecasts from 2015, but needs an account. We tried neither, because of the upper limit below.
 **What:** we first measured the upper limit by giving the models tomorrow's actual mixing height. That is data leakage, so it is only a test and never a candidate. Then we tried two honest versions, both made from the 48-hour-old forecasts we already use: cloud, wind and warming by time of day, and an estimate of mixing height learned from them on earlier days. Every model was tuned again for each version.
 
 | Model | Now | Actual height (leaks) | Forecast details | Estimated height | Both |
@@ -243,6 +244,21 @@ It picked the cleanest quarter correctly on 64% of winter days in Lahore and 72%
 
 **Result:** no gain. SVR got slightly worse with every honest version, and severe days did not improve (47.4 to 49.5 against 44.8). Even the actual mixing height would gain SVR only 0.29, with a 95% range of -0.09 to 0.66, and it does not help severe days. A better forecast of it is therefore unlikely to be worth the work. The model did not change and the winter test was not scored.
 
+## Step 11: the CAMS pollution forecast
+
+**Why:** Europe's CAMS model simulates smoke and dust moving across the region, which our inputs cannot see.
+**The problem:** a fair test needs CAMS forecasts issued by the end of yesterday. The free Open-Meteo archive starts in August 2022 and does not say when each value was forecast, so tomorrow's values may come from runs made tomorrow. The [Atmosphere Data Store](https://ads.atmosphere.copernicus.eu/datasets/cams-global-atmospheric-composition-forecasts) has forecasts from 2015 with their issue times, but needs an account.
+**What:** an optimistic check with the free archive, to see whether the full test is worth doing. If tomorrow's values do leak, this flatters CAMS.
+
+| Method | Days | Without CAMS | With CAMS | Gain (95% range) | Severe days |
+|---|---|---|---|---|---|
+| Correct SVR's forecast with the change CAMS expects | 1,127 | 12.89 | 12.68 | 0.21 (0.01 to 0.41) | 40.6 to 39.0 |
+| CAMS as an input to SVR, trained only on days that have it | 587 | 18.99 | 21.39 | -2.40 (-4.00 to -0.97) | 67.8 to 79.1 |
+
+These errors are not comparable with 14.27, because they cover fewer days. In the first method, one of the two years was corrected with a later year, which would not be possible in real use. The second method had only about a year to learn from.
+
+**Result:** CAMS carries a little new information: the change it expects has a correlation of 0.23 with SVR's misses in Lahore and 0.17 in Islamabad. But even this optimistic check gains about 2% at best. We did not use it. With the full archive from 2015 a model could learn more, so this does not rule CAMS out.
+
 ## Where the recorded results are
 
 - Step 1: `results/first_run`
@@ -252,3 +268,4 @@ It picked the cleanest quarter correctly on 64% of winter days in Lahore and 72%
 - Step 7, the current model: `results/model_comparison.csv` and `results/test_predictions.csv`
 - Step 9: `results/time_of_day.csv` and, for the live sensors, `results/time_of_day_live.csv`
 - Step 10: `results/mixing_height.csv`, made by `experiments/mixing_height.py`
+- Step 11: `results/cams_forecast.csv`, made by `experiments/cams_forecast.py`
