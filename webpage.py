@@ -6,7 +6,8 @@
 Live readings come from low-cost PAQI sensors, corrected to the scale of the US
 monitors the model learned from (results/pm25_corrections.json). A forecast is
 saved once, before its day begins, and never changed. Only the actual value is
-added later. Saved forecasts: data/live_forecasts.csv
+added later. Saved forecasts: data/live_forecasts.csv, and by time of day in
+data/live_times.csv.
 """
 import json
 import time
@@ -22,6 +23,7 @@ import streamlit as st
 import smogcast as sc
 
 LOG = sc.DATA / "live_forecasts.csv"
+TIMES_LOG = sc.DATA / "live_times.csv"
 LOG_COLUMNS = ["city", "target_date", "issued_at", "pm25_last_24h", "forecast", "low", "high", "actual"]
 REPLAY = sc.RESULTS / "live_replay.csv"
 SAVE_FROM_HOUR = 22  # earlier forecasts are shown but not saved, because they are less accurate
@@ -43,6 +45,8 @@ WORDS = {"Good": ("اچھی", "Good day to be outside."),
          "Unhealthy": ("مضرِ صحت", "Spend less time outside. Wear a mask."),
          "Very unhealthy": ("انتہائی مضرِ صحت", "Stay indoors if you can. Wear a mask outside."),
          "Hazardous": ("خطرناک", "Avoid going outside.")}
+TIMES = {"Night": ("12 to 6 AM", "رات"), "Morning": ("6 AM to 12", "صبح"),
+         "Afternoon": ("12 to 6 PM", "دوپہر"), "Evening": ("6 PM to 12", "شام")}
 
 
 def now():
@@ -144,12 +148,12 @@ def match_era5(live, era5):
 def fetch_weather(today):
     start = f"{today - pd.Timedelta(days=80):%Y-%m-%d}"
     utc_today = f"{pd.Timestamp.now(tz='UTC'):%Y-%m-%d}"
-    tomorrow = f"{today + pd.Timedelta(days=1):%Y-%m-%d}"
+    ahead = (f"{today:%Y-%m-%d}", f"{today + pd.Timedelta(days=1):%Y-%m-%d}")
     every = VARIABLES + ["dew_point_2m", "boundary_layer_height"]
     sources = [("https://api.open-meteo.com/v1/forecast", "best_match", every, "", (start, f"{today:%Y-%m-%d}")),
                ("https://archive-api.open-meteo.com/v1/archive", "era5", every, "", (start, utc_today)),
                ("https://previous-runs-api.open-meteo.com/v1/forecast", "jma_gsm", VARIABLES,
-                "_previous_day2", (tomorrow, tomorrow))]
+                "_previous_day2", ahead)]
     jobs = [(*s[:4], city, s[4]) for s in sources for city in sc.CITIES]
     with ThreadPoolExecutor(6) as pool:
         parts = list(pool.map(sc.open_meteo_hours, jobs))
@@ -160,7 +164,70 @@ def fetch_weather(today):
     return match_era5(tables[0], tables[1]), tables[2].reset_index()
 
 
+def fetch_airports():
+    """Visibility at each city's airport over the last day. Empty if it cannot be read."""
+    ids = ",".join(sc.AIRPORTS.values())
+    try:
+        reports = sc.get_json(f"https://aviationweather.gov/api/data/metar?ids={ids}&format=json&hours=30", attempts=2)
+        table = pd.DataFrame([(r["icaoId"], r["obsTime"], sc.visibility_m(r["rawOb"])) for r in reports],
+                             columns=["airport", "time", "visibility_m"]).dropna()
+    except (RuntimeError, OSError, KeyError, TypeError) as error:
+        print(f"Airport reports failed: {error}")
+        return pd.DataFrame({"airport": [], "time": pd.to_datetime([]), "visibility_m": []})
+    table["time"] = pd.to_datetime(table.time, unit="s") + pd.Timedelta(hours=5)
+    return table
+
+
 # --------------------------------------------------------------- forecasts
+
+def pm25_known_at(sensors, correction, end, day):
+    """Daily PM2.5 as it stood at a moment of a day. The last 24 hours stand in for that day."""
+    seen = sensors[sensors.index < end]
+    by_day = seen.groupby(seen.index.normalize())
+    days = corrected(by_day.mean().where(by_day.count() >= 18), correction)
+    finished = days[days.index < day].dropna()
+    known = pd.concat([finished, pd.Series({day: last_day(seen, correction, end)[0]})]).rename("pm25")
+    return known.rename_axis("date").reset_index().assign(late_log_ratio=late_ratio(seen, correction, end))
+
+
+def model_inputs(weather, issued, known, day):
+    """One row per city: everything the model may know at the end of a day."""
+    merged = weather[(weather.date >= day - pd.Timedelta(days=9)) & (weather.date <= day)]
+    for table in (known, issued):
+        merged = merged.merge(table, on=["city", "date"], how="left", validate="one_to_one")
+    rows = sc.add_features(merged)
+    return rows[rows.date == day].set_index("city")
+
+
+def complete(inputs):
+    """The pipeline can fill mixing height. Anything else missing means no forecast."""
+    return inputs.loc[:, ~inputs.columns.str.contains("mixing")].notna().all(axis=None)
+
+
+def week_pattern(hourly, day):
+    """Average PM2.5 in each quarter, relative to its day, over the seven full days before this one."""
+    hourly = hourly[(hourly.index >= day - pd.Timedelta(days=7)) & (hourly.index < day)]
+    quarters = hourly.groupby([hourly.index.normalize(), hourly.index.hour // 6]).agg(["mean", "count"])
+    quarters = quarters["mean"].where(quarters["count"] >= 4).unstack().reindex(columns=range(4)).dropna()
+    return dict(zip(sc.BLOCKS, quarters.div(quarters.mean(axis=1), axis=0).mean())) if len(quarters) >= 3 else None
+
+
+def times_forecast(times, inputs, daily, seen, issued, pattern=None):
+    """PM2.5 and the chance of fog in each quarter of tomorrow. A pattern replaces the four PM2.5 models."""
+    pm25 = pattern or {block: float(model.predict(inputs)[0]) for block, model in times["pm25"].items()}
+    scale = daily / np.mean(list(pm25.values()))  # so the quarters average to the day's forecast
+    row = {block: round(value * scale, 1) for block, value in pm25.items()}
+    row |= {f"fog_{block}": np.nan for block in sc.BLOCKS}
+    if (issued.date.iloc[0] + pd.Timedelta(days=1)).month in sc.FOG_MONTHS and len(seen) >= 12:
+        lowest = np.log(seen.visibility_m.groupby(seen.time.dt.hour // 6).min().clip(lower=50))
+        known = {f"visibility_{block}": lowest.get(i, np.nan) for i, block in enumerate(sc.BLOCKS)}
+        fog_inputs = sc.add_fog_inputs(issued.assign(**known))[sc.FOG_INPUTS]
+        for block in sc.BLOCKS:
+            row[f"fog_{block}"] = round(float(times["fog"][inputs.index[0], block].predict_proba(fog_inputs)[0, 1]), 2)
+    return row
+
+
+# ------------------------------------------------------------------ update
 
 def read_log():
     if not LOG.exists():
@@ -174,68 +241,87 @@ def forecast_range():
     return (replay.actual / replay.forecast).groupby(replay.city).quantile([0.1, 0.9]).unstack()
 
 
+def read_times():
+    return pd.read_csv(TIMES_LOG, parse_dates=["target_date", "issued_at"]) if TIMES_LOG.exists() else None
+
+
+def save(table, path):
+    temporary = path.with_suffix(".tmp")
+    table.to_csv(temporary, index=False)
+    temporary.replace(path)
+
+
 def update():
     """Read the sensors, forecast tomorrow, save it if due, and add past actuals."""
     corrections = json.loads((sc.RESULTS / "pm25_corrections.json").read_text(encoding="utf-8"))
     log, clock = read_log(), now()
-    today = clock.normalize()
+    today, one_day = clock.normalize(), pd.Timedelta(days=1)
     waiting = log[log.actual.isna()].target_date
-    start = min([today - pd.Timedelta(days=9), *waiting[waiting >= today - pd.Timedelta(days=35)]])
+    start = min([today - pd.Timedelta(days=11), *waiting[waiting >= today - pd.Timedelta(days=35)]])
     hours = fetch_sensors(corrections, f"{start:%Y-%m-%d}")
     weather, issued = fetch_weather(today)
-    issued["date"] -= pd.Timedelta(days=1)
+    issued["date"] -= one_day
+    airports = fetch_airports()
 
-    current, daily = {}, []
+    current, known, known_yesterday = {}, [], []
     for city, correction in corrections.items():
         sensors = hours.reindex(columns=correction["paqi_sensor_ids"]).dropna(how="all")
         hourly = corrected(sensors, correction).dropna()
         by_day = sensors.groupby(sensors.index.normalize())
         days = corrected(by_day.mean().where(by_day.count() >= 18), correction)
         end = hourly.index[-1] + pd.Timedelta(hours=1)
-        last_24h, _ = last_day(sensors, correction, end)
-        spread = np.exp(correction["chained_log_rmse"])
+        so_far = hourly[hourly.index >= today]
         current[city] = {"time": end, "pm25": hourly.iloc[-1],
                          "sensors": int(sensors.loc[hourly.index[-1]].notna().sum()),
-                         "last_24h": last_24h, "spread": spread}
+                         "last_24h": last_day(sensors, correction, end)[0],
+                         "spread": np.exp(correction["chained_log_rmse"]),
+                         "pattern": week_pattern(hourly, today) if city == "Islamabad" else None,
+                         "today_so_far": so_far.mean() if len(so_far) >= 3 else None}
         finished = days[days.index < today].dropna()
-        # Today is not over, so the last 24 hours stand in for it.
-        daily.append(pd.concat([finished, pd.Series({today: last_24h})]).rename("pm25")
-                     .rename_axis("date").reset_index().assign(
-                         city=city, late_log_ratio=late_ratio(sensors, correction, end)))
-        if clock.hour >= 3 or today - finished.index.max() > pd.Timedelta(days=1):
+        known.append(pm25_known_at(sensors, correction, end, today).assign(city=city))
+        # At 10 pm the newest readings are from about 8 pm.
+        known_yesterday.append(pm25_known_at(sensors, correction, today - pd.Timedelta(hours=4), today - one_day).assign(city=city))
+        if clock.hour >= 3 or today - finished.index.max() > one_day:
             rows = (log.city == city) & log.actual.isna()
             log.loc[rows, "actual"] = log.target_date[rows].map(finished.round(1))
 
-    merged = weather[weather.date >= today - pd.Timedelta(days=9)]
-    for table in (pd.concat(daily), issued):
-        merged = merged.merge(table, on=["city", "date"], how="left", validate="one_to_one")
     saved = joblib.load(sc.MODELS / "smogcast.joblib")
-    rows = sc.add_features(merged)
-    rows = rows[rows.date == today].set_index("city")
+    times = joblib.load(sc.MODELS / "times.joblib") if (sc.MODELS / "times.joblib").exists() else None
+    rows = model_inputs(weather, issued, pd.concat(known), today)
+    rows_yesterday = model_inputs(weather, issued, pd.concat(known_yesterday), today - one_day)
 
-    ranges, new = forecast_range(), []
+    ranges, new, new_times = forecast_range(), [], []
     for city, reading in current.items():
+        inputs = rows_yesterday.loc[[city], saved["features"]]
+        if complete(inputs):  # shown only when no forecast for today was saved
+            reading["today_replay"] = float(saved["model"].predict(inputs)[0])
         inputs = rows.loc[[city], saved["features"]]
-        # The pipeline can fill mixing height. Anything else missing means no forecast.
-        needed = inputs.loc[:, ~inputs.columns.str.contains("mixing")]
-        fresh = clock - reading["time"] <= pd.Timedelta(hours=6)
-        if needed.isna().any(axis=None) or not fresh:
+        if not complete(inputs) or clock - reading["time"] > pd.Timedelta(hours=6):
             continue
         value = float(saved["model"].predict(inputs)[0])
-        reading["forecast"] = {"city": city, "target_date": today + pd.Timedelta(days=1),
-                               "issued_at": clock.floor("s"), "pm25_last_24h": round(reading["last_24h"], 1),
+        about = {"city": city, "target_date": today + one_day, "issued_at": clock.floor("s")}
+        reading["forecast"] = {**about, "pm25_last_24h": round(reading["last_24h"], 1),
                                "forecast": round(value, 1), "low": round(value * ranges.loc[city, 0.1], 1),
                                "high": round(value * ranges.loc[city, 0.9], 1), "actual": np.nan}
-        already = ((log.city == city) & (log.target_date == today + pd.Timedelta(days=1))).any()
+        # Islamabad's US monitor has its own daily pattern, so the city's sensors give it instead (step 9).
+        by_time = times and (reading["pattern"] or city != "Islamabad")
+        if by_time:
+            seen = airports[(airports.airport == sc.AIRPORTS[city]) & (airports.time >= clock - one_day)
+                            & (airports.time.dt.hour < 22)]
+            coming = issued[(issued.city == city) & (issued.date == today)]
+            reading["times"] = {**about, **times_forecast(times, inputs, value, seen, coming, reading["pattern"])}
+        already = ((log.city == city) & (log.target_date == today + one_day)).any()
         # The clock is read again, because downloading could run past midnight.
         if clock.hour >= SAVE_FROM_HOUR and not already and now().normalize() == today:
             new.append(reading["forecast"])
+            if by_time:
+                new_times.append(reading["times"])
     if new:
         log = pd.concat([log, pd.DataFrame(new)], ignore_index=True) if len(log) else pd.DataFrame(new)
+    if new_times:
+        save(pd.concat([read_times(), pd.DataFrame(new_times)], ignore_index=True), TIMES_LOG)
     if len(log):
-        temporary = LOG.with_suffix(".tmp")
-        log[LOG_COLUMNS].to_csv(temporary, index=False)
-        temporary.replace(LOG)
+        save(log[LOG_COLUMNS], LOG)
     return current, clock
 
 
@@ -322,8 +408,8 @@ def city_panel(city, result, failed, log):
         info = current[city]
         pm, spread, taken = info["pm25"], info["spread"], info["time"]
         old = now() - taken > pd.Timedelta(hours=6)
-        body = reading("Last reading" if old else "Now", "آخری پیمائش" if old else "ابھی", pm,
-                       f"Estimate, {clock_text(taken)}{', ' + day_text(taken) if old else ''}. "
+        body = reading("Last reading" if old else f"Latest, {taken.hour % 12 or 12}&nbsp;{taken:%p}", "آخری پیمائش" if old else "تازہ ترین", pm,
+                       f"Estimate for {clock_text(taken) + ', ' + day_text(taken) if old else 'this hour only'}. "
                        f"Likely {aqi_text(pm / spread)} to {aqi_text(pm * spread)}.")
         target = clock.normalize() + pd.Timedelta(days=1)
         kept = log[(log.city == city) & (log.target_date == target)]
@@ -336,8 +422,64 @@ def city_panel(city, result, failed, log):
             body += reading(f"{when}, {day_text(target)}", urdu, shown["forecast"],
                             f"Day average, likely {aqi_text(shown['low'])} to {aqi_text(shown['high'])}. "
                             + ("Final forecast." if len(kept) else "Early estimate, final after 10 PM."), advice=True)
+    if result is not None:
+        body += today_line(city, result[0][city], log)
     return (f'<section class="city {city.lower()}"><div class="sign"><h2><span class="en">{city}</span>{ur(URDU[city])}</h2></div>'
             f'<img class="photo" src="app/static/{city.lower()}.jpg" alt="{LANDMARK[city]}"><div class="readings">{body}</div></section>')
+
+
+def today_line(city, info, log):
+    """What was forecast for today, next to today's air so far."""
+    today = now().normalize()
+    kept = log[(log.city == city) & (log.target_date == today)]
+    value = kept.iloc[0].forecast if len(kept) else info.get("today_replay")
+    if value is None or info["time"] < today or info["time"].normalize() != today:
+        return ""  # just after midnight there is nothing to compare yet
+    said = "Saved before the day began." if len(kept) else "Replay: worked out afterwards, not saved in advance."
+    so_far = info["today_so_far"]
+    actual = (f"Average so far today <b>{aqi_text(so_far)}</b> {aqi(so_far)[1]}, midnight to {clock_text(info['time'])}." if so_far
+              else "Not enough readings yet.")
+    return (f'<div class="today"><p class="when">Today, {day_text(today)} {ur("آج")}</p>'
+            f'<p>Forecast for the whole day <b>{aqi_text(value)}</b> {aqi(value)[1]}.<br>{actual}</p><p class="note">{said}</p></div>')
+
+
+def fog_word(chance, city, block, record):
+    """Likely, Possible or Low. Likely is only used where it came true on at least 6 in 10 days in testing."""
+    if pd.isna(chance):
+        return "Not known"
+    if chance >= 0.5 and record.loc[(city, block), "fog_when_likely"] >= 0.6:
+        return "Likely"
+    return "Possible" if chance >= 0.2 else "Low"
+
+
+def show_times(result):
+    """Tomorrow's air and fog in each quarter of the day."""
+    if result is None:
+        return
+    current, clock = result
+    target = clock.normalize() + pd.Timedelta(days=1)
+    saved, record = read_times(), pd.read_csv(sc.RESULTS / "time_of_day.csv")
+    record = record[record.forecast == "Fog"].set_index(["city", "time"])
+    tables = ""
+    for city in sc.CITIES:
+        kept = saved[(saved.city == city) & (saved.target_date == target)] if saved is not None else []
+        row = kept.iloc[0] if len(kept) else current[city].get("times")
+        if row is None:
+            continue
+        lines = ""
+        for block, (hours, urdu) in TIMES.items():
+            _, name, color = aqi(row[block])
+            fog = fog_word(row[f"fog_{block}"], city, block, record)
+            lines += (f'<tr><th scope="row">{block} {ur(urdu)}<span>{hours}</span></th>'
+                      f'<td class="air"><i style="background:{color}"></i><b>{aqi_text(row[block])}</b> <span>{name}</span></td>'
+                      f'<td class="fog {fog.split()[0].lower()}">{fog}</td></tr>')
+        tables += (f'<div><h3>{city}</h3><table class="times"><tr><th>Time</th><th>Air (AQI)</th><th>Fog</th></tr>{lines}</table></div>')
+    if tables:
+        day = "today" if target == now().normalize() else "tomorrow"
+        html(f'<div class="heading"><div class="pair"><h2>When to go out {day}</h2>{ur("کل کس وقت نکلیں؟" if day == "tomorrow" else "آج کس وقت نکلیں؟")}</div>'
+             f'<p>{day_text(target)}. Estimates for each part of the day.</p><div class="two">{tables}</div>'
+             f'<p class="drive"><b>Driving?</b> Fog here means you can see less than 1 km near the city airport. It can be '
+             f'different on the motorway, so call the Motorway Police on <a href="tel:130">130</a> before you leave.</p></div>')
 
 
 @st.fragment(run_every="10s")
@@ -345,6 +487,7 @@ def show_cities():
     result, failed = live()
     log = read_log()
     html('<div class="cities">' + "".join(city_panel(city, result, failed, log) for city in sc.CITIES) + "</div>")
+    show_times(result)
 
 
 def chart(data, city, unit="AQI"):
@@ -430,6 +573,20 @@ def score_table():
     return f'<div class="scroll"><table><tr><th>Model</th>{head}</tr>{rows}</table></div>'
 
 
+def times_text():
+    scores = pd.read_csv(sc.RESULTS / "time_of_day_live.csv").groupby("city")[["MAE", "MAE_same_as_today"]].mean()
+    parts = [f"{row.MAE:.1f} µg/m³ in {city}, against {row.MAE_same_as_today:.1f} for assuming the same as today"
+             for city, row in scores.loc[list(sc.CITIES)].iterrows()]
+    return "In a replay of September to December 2026, the average error was " + ", and ".join(parts) + "."
+
+
+def fog_text():
+    scores = pd.read_csv(sc.RESULTS / "time_of_day.csv")
+    fog = scores[(scores.forecast == "Fog") & (scores.time == "Morning")].set_index("city")
+    parts = [f"{fog.fog_days_warned[city]:.0f} of {fog.fog_days[city]:.0f} foggy mornings in {city}" for city in sc.CITIES]
+    return ("In testing on later winters, it warned of " + " and ".join(parts) + '. "Low" does not mean no fog.')
+
+
 def details_page():
     top("How it works")
     html(f"""<main class="more"><section><h1>How SmogCast works</h1>
@@ -440,6 +597,10 @@ def details_page():
 <p>Each evening the model looks at recent pollution, how the day is ending, today's weather and a weather forecast for
 tomorrow. It then estimates tomorrow's average PM2.5, the fine dust that makes up most of the smog. We show that as an AQI number.</p>
 <p>The weather forecast it uses was made by the end of yesterday. Tomorrow's real weather is never used.</p></section>
+<section><h2>Times of day and fog</h2>
+<p>In Lahore, four more models split tomorrow into night, morning, afternoon and evening. In Islamabad, the day's forecast
+follows the pattern of the last seven days. {times_text()}</p>
+<p>The fog forecast learned from airport reports since 2019. {fog_text()}</p></section>
 <section><h2>How far off it is</h2>
 <p>Average error in µg/m³ of PM2.5, on days the models had not learned from. Lower is better. The winter days were
 checked several times while we built this, so those numbers are slightly optimistic.</p>{score_table()}</section></main>""")
@@ -474,6 +635,9 @@ is over. PM2.5 in µg/m³.</p>{table}</section>
 <li>PM2.5 history: US diplomatic monitors in Lahore and Islamabad, through OpenAQ</li>
 <li>Weather: <a href="https://open-meteo.com" target="_blank">Open-Meteo.com</a> (CC BY 4.0), from Copernicus ERA5, the Japan
 Meteorological Agency and other weather services</li>
+<li>Fog: airport weather reports from Lahore and Islamabad, through the
+<a href="https://mesonet.agron.iastate.edu" target="_blank">Iowa Environmental Mesonet</a> and
+<a href="https://aviationweather.gov" target="_blank">aviationweather.gov</a></li>
 <li>AQI scale: US EPA 2024, for PM2.5 only. Other apps may use other scales, sensors or hours.</li></ul></section>
 <section><h2>Photos</h2><ul>
 <li><a href="https://commons.wikimedia.org/w/index.php?curid=42177066" target="_blank">Badshahi Mosque, Lahore</a>, by Zaki Imtiaz</li>

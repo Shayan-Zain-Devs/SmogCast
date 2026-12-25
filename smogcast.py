@@ -3,6 +3,7 @@
     python smogcast.py download    fetch the data (needs OPENAQ_API_KEY in .env)
     python smogcast.py train       tune, compare and save the five models
     python smogcast.py tune        only show tuning errors, for trying ideas
+    python smogcast.py times       test and save the time-of-day and fog models
 
 When a prediction is made, and what it may use
 ----------------------------------------------
@@ -17,7 +18,9 @@ Data: PM2.5 from the US diplomatic monitors through OpenAQ. Weather data by
 Open-Meteo.com (CC BY 4.0), from Copernicus ERA5 and the Japan Meteorological
 Agency's GSM forecasts.
 """
+import io
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -35,12 +38,12 @@ from sklearn.base import clone
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.exceptions import ConvergenceWarning
-from sklearn.impute import KNNImputer
-from sklearn.linear_model import Ridge
+from sklearn.impute import KNNImputer, SimpleImputer
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import GridSearchCV
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.neural_network import MLPRegressor
-from sklearn.pipeline import Pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVR
 from sklearn.utils.validation import has_fit_parameter
@@ -50,6 +53,7 @@ DATA, RESULTS, MODELS = ROOT / "data", ROOT / "results", ROOT / "models"
 PM_FILE = DATA / "pm25_us_hourly.csv"
 WEATHER_FILE = DATA / "weather_daily.csv"
 FORECAST_FILE = DATA / "weather_forecast_48h_daily.csv"
+VISIBILITY_FILE = DATA / "airport_visibility.csv"
 FIRES_FILE = DATA / "fires_daily.csv"  # optional: city, date and fire_* columns
 
 START = "2019-05-01"
@@ -57,6 +61,7 @@ CITIES = {  # monitor location, and OpenAQ sensors in order of preference
     "Lahore": {"lat": 31.560078, "lon": 74.33589, "sensors": [25135]},
     "Islamabad": {"lat": 33.7235, "lon": 73.11822, "sensors": [25066, 1343270]},
 }
+AIRPORTS = {"Lahore": "OPLA", "Islamabad": "OPIS"}
 SEED = 42
 
 # Both cities have readings for the whole main test. Lahore's stop at its end.
@@ -181,9 +186,18 @@ def download():
     hours = hours.drop_duplicates(["sensor_id", "time_local"]).sort_values(["sensor_id", "time_local"])
     hours.to_csv(PM_FILE, index=False)
     print(f"{PM_FILE.name}: {len(hours)} hours")
+    download_visibility()
 
 
 # ------------------------------------------------------- clean and prepare
+
+def good_hours(hours, stuck_hours=12):
+    """Hourly readings without zeros and spells stuck on one value."""
+    hours = hours.dropna(subset="pm25").sort_values(["sensor_id", "time_local"])
+    run = hours.groupby("sensor_id").pm25.diff().ne(0).cumsum()
+    run_length = hours.groupby(run).pm25.transform("size")
+    return hours[(run_length < stuck_hours) & (hours.pm25 > 0)]
+
 
 def clean_pm25(hours, min_hours=18, stuck_hours=12):
     """Daily means per city, without stuck, zero or clearly faulty readings.
@@ -191,10 +205,7 @@ def clean_pm25(hours, min_hours=18, stuck_hours=12):
     late_log_ratio compares the last three hours of the day with the whole day.
     It is above zero when pollution was rising as the day ended.
     """
-    hours = hours.dropna(subset="pm25").sort_values(["sensor_id", "time_local"])
-    run = hours.groupby("sensor_id").pm25.diff().ne(0).cumsum()
-    run_length = hours.groupby(run).pm25.transform("size")
-    hours = hours[(run_length < stuck_hours) & (hours.pm25 > 0)]
+    hours = good_hours(hours, stuck_hours)
     keys = [hours.sensor_id, pd.to_datetime(hours.time_local.str[:10])]
     late = hours.pm25.where(hours.time_local.str[11:13] >= "21").groupby(keys).agg(["mean", "count"])
     days = hours.pm25.groupby(keys).agg(["mean", "size"])
@@ -355,8 +366,143 @@ def train(score_test=True):
                  "trained_through": str(rows.target_date.max().date())}, MODELS / "smogcast.joblib")
 
 
+# ------------------------------------------------------- time of day and fog
+
+BLOCKS = ["Night", "Morning", "Afternoon", "Evening"]  # six hours each, from midnight
+FOG_LIMIT_M = 1000  # fog, or smog as thick as fog
+FOG_MONTHS = [10, 11, 12, 1, 2, 3]
+FOG_INPUTS = [f"visibility_{block}" for block in BLOCKS] + [
+    "next_humidity_mean_pct", "next_wind_speed_mean_ms", "next_temp_min_c", "next_temp_max_c",
+    "next_log_rain", "season_sin", "season_cos"]
+
+
+def visibility_m(report):
+    """Visibility in metres from an airport weather report (METAR). 9999 means 10 km or more."""
+    if "CAVOK" in report:
+        return 10000
+    found = re.search(r"\d{6}Z .*?\s(\d{4})(?:NDV)?\s", report)
+    return int(found[1]) if found else np.nan
+
+
+def download_visibility():
+    """Airport reports since 2019, from the Iowa Environmental Mesonet archive."""
+    parts = []
+    for city, station in AIRPORTS.items():
+        query = urllib.parse.urlencode({
+            "station": station, "data": "metar", "year1": 2019, "month1": 10, "day1": 1,
+            "year2": datetime.now().year + 1, "month2": 1, "day2": 1, "tz": "Asia/Karachi",
+            "format": "onlycomma", "latlon": "no", "missing": "M"})
+        request = urllib.request.Request(f"https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?{query}",
+                                         headers={"User-Agent": "python-client"})
+        with urllib.request.urlopen(request, timeout=180) as response:
+            reports = pd.read_csv(io.StringIO(response.read().decode()))
+        parts.append(pd.DataFrame({"city": city, "time": reports.valid, "visibility_m": reports.metar.map(visibility_m)}))
+        time.sleep(5)  # the archive asks for one request at a time
+    visibility = pd.concat(parts).dropna().drop_duplicates(["city", "time"])
+    visibility.to_csv(VISIBILITY_FILE, index=False)
+    print(f"{VISIBILITY_FILE.name}: {len(visibility)} reports")
+
+
+def add_fog_inputs(table):
+    angle = 2 * np.pi * (table.date + pd.Timedelta(days=1)).dt.dayofyear / 365.25
+    return table.assign(next_log_rain=np.log1p(table.next_rain_sum_mm),
+                        season_sin=np.sin(angle), season_cos=np.cos(angle))
+
+
+def block_means(hours):
+    """Average PM2.5 in each quarter of a day, from at least four hours."""
+    parts = {}
+    for city, info in CITIES.items():
+        for sensor in info["sensors"]:
+            rows = hours[hours.sensor_id == sensor]
+            groups = rows.pm25.groupby([pd.to_datetime(rows.time_local.str[:10]).rename("date"),
+                                        rows.time_local.str[11:13].astype(int) // 6]).agg(["mean", "size"])
+            means = groups["mean"].where(groups["size"] >= 4).unstack().set_axis(BLOCKS, axis=1)
+            parts[city] = parts[city].combine_first(means) if city in parts else means
+    return pd.concat(parts, names=["city", "date"]).reset_index()
+
+
+def fog_table():
+    """One row per city and day: visibility today up to 10 pm, and tomorrow's lowest per quarter."""
+    reports = pd.read_csv(VISIBILITY_FILE, parse_dates=["time"])
+    parts = []
+    for city, rows in reports.groupby("city"):
+        day, block = rows.time.dt.normalize().rename("date"), rows.time.dt.hour // 6
+        groups = rows.visibility_m.groupby([day, block]).agg(["min", "size"])
+        lowest = groups["min"].where(groups["size"] >= 4).unstack().set_axis(BLOCKS, axis=1).asfreq("D")
+        early = rows.time.dt.hour < 22
+        seen = rows.visibility_m[early].groupby([day[early], block[early]]).min().unstack().set_axis(BLOCKS, axis=1)
+        seen = np.log(seen.clip(lower=50)).add_prefix("visibility_")
+        parts.append(lowest.shift(-1).join(seen).assign(city=city).reset_index())
+    forecast = pd.read_csv(FORECAST_FILE, parse_dates=["date"])
+    forecast["date"] -= pd.Timedelta(days=1)
+    table = add_fog_inputs(pd.concat(parts).merge(forecast, on=["city", "date"]))
+    return table[(table.date + pd.Timedelta(days=1)).dt.month.isin(FOG_MONTHS)]
+
+
+def fog_model():
+    return make_pipeline(SimpleImputer(), StandardScaler(), LogisticRegression(C=0.3))
+
+
+def train_times():
+    """Tomorrow's PM2.5 and fog in each quarter of the day, scored on days not learned from."""
+    if not VISIBILITY_FILE.exists():
+        download_visibility()
+    settings = json.loads((RESULTS / "settings.json").read_text(encoding="utf-8"))["SVR"]
+    table = add_features(load_merged())
+    columns = feature_columns(table)
+    blocks = block_means(good_hours(pd.read_csv(PM_FILE)))
+    tomorrow = blocks.assign(date=blocks.date - pd.Timedelta(days=1))
+    rows = table.dropna(subset=["pm25", "target"]).merge(tomorrow, on=["city", "date"], how="left")
+    rows = rows.merge(blocks, on=["city", "date"], how="left", suffixes=("", "_today"))
+    past = rows[rows.target_date < TEST_START].sort_values(["target_date", "city"]).reset_index(drop=True)
+
+    def fit(data, target):
+        data = data.dropna(subset=[target])
+        return clone(build_pipeline(SVR(**settings))).fit(data[columns], data[target], **day_weights(SVR(), data[target]))
+
+    parts = []
+    for learn, check in tuning_splits(past.target_date):
+        old, new = past.iloc[learn], past.iloc[check]
+        guess = pd.DataFrame({block: fit(old, block).predict(new[columns]) for block in BLOCKS}, index=new.index)
+        # The quarters are scaled so that they average to the daily forecast.
+        guess = guess.mul(fit(old, "target").predict(new[columns]) / guess.mean(axis=1), axis=0)
+        parts.append(new.join(guess, rsuffix="_forecast"))
+    tested, results = pd.concat(parts), []
+    for city, data in tested[tested.target_date.dt.month.isin(FOG_MONTHS[:5])].groupby("city"):
+        for block in BLOCKS:
+            both = data.dropna(subset=[block, f"{block}_today"])
+            results.append({"forecast": "PM2.5", "city": city, "time": block, "days": len(both),
+                            "MAE": (both[f"{block}_forecast"] - both[block]).abs().mean(),
+                            "MAE_same_as_today": (both[f"{block}_today"] - both[block]).abs().mean()})
+
+    fog, fog_models = fog_table(), {}
+    for city, data in fog.groupby("city"):
+        for block in BLOCKS:
+            data_ = data.dropna(subset=[block])
+            parts = []
+            for year in range(2021, data_.date.max().year + 1):
+                start, end = f"{year}-10-01", f"{year + 1}-04-01"
+                old, new = data_[data_.date < start], data_[(data_.date >= start) & (data_.date < end)]
+                if len(new):
+                    chance = fog_model().fit(old[FOG_INPUTS], old[block] < FOG_LIMIT_M).predict_proba(new[FOG_INPUTS])[:, 1]
+                    parts.append(pd.DataFrame({"chance": chance, "fog": new[block] < FOG_LIMIT_M}))
+            seen = pd.concat(parts)
+            likely, possible = seen.chance >= 0.5, (seen.chance >= 0.2) & (seen.chance < 0.5)
+            results.append({"forecast": "Fog", "city": city, "time": block, "days": len(seen), "fog_days": seen.fog.sum(),
+                            "fog_days_warned": (seen.fog & (likely | possible)).sum(),
+                            "fog_when_likely": seen.fog[likely].mean(), "fog_when_possible": seen.fog[possible].mean(),
+                            "fog_when_low": seen.fog[~likely & ~possible].mean()})
+            fog_models[city, block] = fog_model().fit(data_[FOG_INPUTS], data_[block] < FOG_LIMIT_M)
+    results = pd.DataFrame(results).round(2)
+    print(results.to_string(index=False))
+    results.to_csv(RESULTS / "time_of_day.csv", index=False)
+    joblib.dump({"features": columns, "pm25": {block: fit(rows, block) for block in BLOCKS}, "fog": fog_models},
+                MODELS / "times.joblib")
+
+
 if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) == 2 else ""
-    if command not in ("download", "train", "tune"):
-        raise SystemExit("Usage: python smogcast.py download | train | tune")
-    {"download": download, "train": train, "tune": lambda: train(score_test=False)}[command]()
+    if command not in ("download", "train", "tune", "times"):
+        raise SystemExit("Usage: python smogcast.py download | train | tune | times")
+    {"download": download, "train": train, "tune": lambda: train(score_test=False), "times": train_times}[command]()

@@ -1,0 +1,9 @@
+city,time,days,MAE,MAE_four_models,MAE_same_as_today
+Lahore,Night,94,24.9,24.9,35.6
+Lahore,Morning,91,24.3,24.3,39.6
+Lahore,Afternoon,93,21.5,21.5,25.9
+Lahore,Evening,94,24.5,24.5,27.4
+Islamabad,Night,94,9.9,17.3,10.9
+Islamabad,Morning,91,9.3,7.5,9.6
+Islamabad,Afternoon,93,8.4,11.2,9.8
+Islamabad,Evening,94,10.6,21.8,11.2

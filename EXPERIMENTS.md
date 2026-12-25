@@ -181,6 +181,51 @@ This test used its own copy of the inputs, so the "Without" column differs from 
 
 **Result:** SVR gained 0.15 at best, with a 95% range of -0.09 to 0.40, so it could be luck. Ridge and MLP got worse, and severe days did not improve (45.3 against 44.8). We left Peshawar out and did not score the winter test.
 
+## Step 9: Times of day and fog
+
+**Why:** one number for the whole day does not help someone choosing when to go out or drive.
+**What:** forecast PM2.5 and fog for each quarter of tomorrow. The daily model did not change. The winter test was not scored.
+
+**PM2.5 by time of day.** Four SVRs, one for each quarter, use the same inputs as the daily model. Their values are scaled to average to the daily forecast. Error on October to February of the tuning years, against assuming the same quarter as today:
+
+| Time | Lahore | Same as today | Islamabad | Same as today |
+|---|---|---|---|---|
+| Night, 12 to 6 AM | 51.1 | 76.6 | 12.4 | 18.2 |
+| Morning | 56.6 | 74.7 | 17.4 | 21.8 |
+| Afternoon | 51.3 | 58.8 | 20.7 | 27.6 |
+| Evening | 48.8 | 64.1 | 24.4 | 29.9 |
+
+It picked the cleanest quarter correctly on 64% of winter days in Lahore and 72% in Islamabad. We also tried using the daily value for every quarter, and applying a typical daily shape. Both were worse on average.
+
+**A check on fresh days found a problem.** We replayed 14 September to 18 December 2026 on the live sensors, about 93 days a city. Average error over the four quarters:
+
+| City | Four models | Same as today | Last week's pattern |
+|---|---|---|---|
+| Lahore | **23.8** | 32.1 | 25.7 |
+| Islamabad | 14.5 | 10.4 | **9.5** |
+
+- **What went wrong:** in Islamabad the models were 20 too high in the evening and 17 too low at night. They had learned from one US monitor, where September to December evenings are about twice as dirty as nights. The sensors around the city show a much flatter day.
+- **The fix:** in Islamabad only, the daily forecast is now split using the city sensors' own pattern over the last seven days. Lahore keeps the four models.
+- **Be careful:** we chose this fix on the same days it is scored on, and it beats "same as today" by only 0.9.
+- About 1 in 8 sensor downloads failed, so some days rest on fewer sensors.
+
+**Fog, first try: a weather service.** The only visibility forecast with an archive (UK Met Office, through Open-Meteo) caught 17 of 107 foggy mornings in Lahore. We did not use it.
+
+**Fog, second try: our own model.** A logistic regression for each city and quarter learned from airport reports. Fog means visibility below 1 km. It was tested on each winter from 2021-22, learning only from earlier ones. "Warned" means it gave a chance of at least 20%. The simple rule is "fog tomorrow if there was fog at this time today".
+
+| City and time | Foggy days | Model warned | Its false alarms | Simple rule warned | Its false alarms |
+|---|---|---|---|---|---|
+| Lahore, night | 164 | 140 | 53 | 110 | 53 |
+| Lahore, morning | 316 | 287 | 195 | 227 | 86 |
+| Lahore, afternoon | 85 | 56 | 58 | 39 | 44 |
+| Lahore, evening | 83 | 55 | 59 | 30 | 25 |
+| Islamabad, night | 31 | 21 | 16 | 16 | 15 |
+| Islamabad, morning | 67 | 34 | 59 | 25 | 42 |
+| Islamabad, afternoon | 15 | 3 | 12 | 4 | 11 |
+| Islamabad, evening | 11 | 5 | 7 | 5 | 2 |
+
+**Result:** useful for Lahore nights and mornings: "likely" came true 83% and 75% of the time. Islamabad has little fog to learn from and is much weaker. The page says "likely" only where that came true at least 6 times in 10. The reports come from the airports, so the motorway can be different.
+
 ## Where the recorded results are
 
 - Step 1: `results/first_run`
@@ -188,3 +233,4 @@ This test used its own copy of the inputs, so the "Without" column differs from 
 - Step 4: `results/third_run`
 - Step 7, replay on live sensors: `results/live_replay.csv`
 - Step 7, the current model: `results/model_comparison.csv` and `results/test_predictions.csv`
+- Step 9: `results/time_of_day.csv` and, for the live sensors, `results/time_of_day_live.csv`
