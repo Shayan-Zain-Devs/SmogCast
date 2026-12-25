@@ -48,7 +48,7 @@
 .lahore .photo { object-position: 50% 24%; }
 .islamabad .photo { object-position: 50% 50%; }
 
-.readings { display: grid; grid-template-columns: 1fr 1fr; flex: 1; }
+.readings { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr auto; flex: 1; }
 .reading { padding: 12px clamp(16px, 2vw, 32px) 24px; border-bottom: 1px solid var(--line); }
 .reading:first-child { padding-left: var(--edge); }
 .reading + .reading, .city + .city .readings { border-left: 1px solid var(--line); }
@@ -64,6 +64,25 @@
 .sc .advice { margin-top: 4px; }
 .sc .note { color: var(--soft); font-size: 1rem; margin-top: 8px; }
 .sc .waiting { grid-column: 1 / -1; padding: 30px var(--edge) 40px; border-bottom: 1px solid var(--line); }
+
+.today { grid-column: 1 / -1; padding: 14px var(--edge) 18px; border-bottom: 1px solid var(--line); }
+.sc .today .when { justify-content: flex-start; }
+.sc .today .note { margin-top: 2px; }
+
+/* Tomorrow by time of day */
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 48px; margin-top: 22px; }
+.sc .two h3 { font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
+.sc .times { min-width: 0; margin-top: 8px; }
+.sc .times th, .sc .times td { text-align: left; padding: 10px 12px 10px 0; line-height: 1.25; vertical-align: middle; }
+.sc .times th span:not([lang]) { display: block; font-weight: 400; font-size: 1rem; color: var(--soft); margin-top: 4px; }
+.sc .heading .times [lang="ur"] { font-size: 1rem; line-height: 1.9; margin-left: 8px; }
+.sc .times th[scope="row"] { border-bottom: 1px solid var(--line); white-space: nowrap; }
+.times .air i { display: inline-block; width: 14px; height: 14px; margin-right: 8px; }
+.sc .times b { font-size: 1.375rem; font-weight: 700; margin-right: 4px; }
+.sc .times .likely { color: var(--brick); font-weight: 700; }
+.sc .times .possible { font-weight: 600; }
+.sc .times .low, .sc .times .not { color: var(--soft); }
+.sc .heading p.drive { margin-top: 20px; }
 
 /* Forecast against actual */
 .heading { padding: 52px var(--edge) 0; }
@@ -101,13 +120,16 @@
 .sc tr.best td:first-child { padding-left: 10px; }
 
 @media (max-width: 760px) {
-  .cities { grid-template-columns: 1fr; }
+  .cities, .two { grid-template-columns: 1fr; }
   .city + .city .readings { border-left: 0; }
   .sign { height: 92px; }
   .sc .when { min-height: 2.6em; }
   .st-key-charts [data-testid="stHorizontalBlock"] { gap: 0; }
   .sc .photo { aspect-ratio: 2; }
   .sc .level, .sc .when { font-size: 1.125rem; }
+  .sc .today .when { min-height: 0; }
+  .sc .heading .times [lang="ur"] { margin-left: 4px; }
+  .sc .times .air span { display: block; }
   .sc .advice { font-size: 1rem; }
   .heading { padding-top: 40px; }
   .sc .heading > p { margin-top: 10px; }
