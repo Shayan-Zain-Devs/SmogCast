@@ -28,6 +28,8 @@ How the forecasts changed, step by step: what we tried, why, and whether it help
 | 11 | CAMS pollution forecast, optimistic check | see step 11 | not scored | Small at best, not used |
 | 12 | An alarm for hazardous days | unchanged | unchanged | **Catches more bad days**, with more false alarms |
 | 13 | A likely range that holds | unchanged | unchanged | **More honest**, about a quarter wider |
+| 14 | Ten more cities as extra training data | 14.00 at best | not scored | Small gain from Peshawar only |
+| 15 | About 15 smaller ideas | 14.21 at best | not scored | No clear gain |
 
 ## Step 1: first models
 
@@ -308,6 +310,45 @@ These errors are not comparable with 14.27, because they cover fewer days. In th
 - The forecast itself did not change.
 - The new range was a little too wide in the 2026 replay. We kept it, because narrowing it to fit the replay would repeat the first mistake.
 
+## Step 14: ten more cities as extra training data
+
+**Why:** with half of the training days the tuning error is 14.66, and with all of them 14.27 (step 15). It was still falling, so more days might help. Step 8 found a small gain from Peshawar.
+**What:** US monitors in ten cities, with the same cleaning, weather and inputs. Extra days are always earlier than the days being forecast, and errors are measured only on Lahore and Islamabad. "Change" means the model learns tomorrow's PM2.5 divided by today's.
+
+SVR with its present settings, extra days counting fully:
+
+| Extra cities | Level | Change |
+|---|---|---|
+| None | 14.27 | 14.21 |
+| Peshawar | 14.09 | **14.00** |
+| Delhi | 14.49 | 14.43 |
+| Peshawar, Delhi, Dhaka and Kathmandu | 14.43 | 14.41 |
+| All ten | 14.48 | 14.50 |
+
+**Result:** more days help only when the city is like ours. Peshawar with "change" gains 0.27, with a 95% range of 0.02 to 0.55.
+
+- **It is the best of 78 versions**, so part of the gain may be luck. The range does not allow for that.
+- Severe days did not improve (45.3 against 44.8).
+- Ridge got worse with every group of cities.
+
+## Step 15: smaller ideas, and how far the error could fall
+
+**What:** one change at a time to the chosen SVR.
+
+| Idea | Tuning error | Gain (95% range) |
+|---|---|---|
+| Change from today | 14.21 | 0.07 (-0.04 to 0.19) |
+| Seven other pairs of C and gamma | 14.28 at best | -0.01 (-0.14 to 0.13) |
+| Two other values of epsilon | 14.29 at best | -0.02 (-0.22 to 0.20) |
+| Wind forecasts in 8 places around the cities | 14.29 | -0.01 (-0.34 to 0.34) |
+| One model per city | 14.31 | -0.04 (-0.32 to 0.26) |
+| More detail on how the evening is ending | 14.31 | -0.04 (-0.34 to 0.23) |
+| Dirtier days count more, by square root | 14.46 | -0.19 (-0.34 to -0.05) |
+| Dirtier days count more, in proportion | 15.14 | -0.87 (-1.29 to -0.46) |
+| Tomorrow's actual weather (leaks, limit only) | 13.91 | 0.36 (-0.14 to 0.83) |
+
+**Result:** nothing gave a clear gain. Even tomorrow's actual weather would gain only about 0.4, so a better weather forecast is not the way to a much lower error.
+
 ## Where the recorded results are
 
 - Step 1: `results/first_run`
@@ -320,3 +361,5 @@ These errors are not comparable with 14.27, because they cover fewer days. In th
 - Step 11: `results/cams_forecast.csv`, made by `experiments/cams_forecast.py`
 - Step 12: `results/hazard_methods.csv` and `results/hazard_alarm.csv`, made by `experiments/hazard_alarm.py`
 - Step 13: `results/forecast_range.csv`, made by `experiments/forecast_range.py`
+- Step 14: `results/more_cities.csv`, made by `experiments/more_cities.py`
+- Step 15: `results/quick_checks.csv`, made by `experiments/quick_checks.py`
