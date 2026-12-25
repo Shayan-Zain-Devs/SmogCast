@@ -239,12 +239,6 @@ def read_log():
     return pd.read_csv(LOG, parse_dates=["target_date", "issued_at"]).reindex(columns=LOG_COLUMNS)
 
 
-def forecast_range():
-    """How far actual values fell from forecasts in the 2026 replay, middle 80%."""
-    replay = pd.read_csv(REPLAY)
-    return (replay.actual / replay.forecast).groupby(replay.city).quantile([0.1, 0.9]).unstack()
-
-
 def read_times():
     return pd.read_csv(TIMES_LOG, parse_dates=["target_date", "issued_at"]) if TIMES_LOG.exists() else None
 
@@ -290,11 +284,13 @@ def update():
             log.loc[rows, "actual"] = log.target_date[rows].map(finished.round(1))
 
     saved = joblib.load(sc.MODELS / "smogcast.joblib")
+    if "misses" not in saved:
+        raise RuntimeError("This model is from an older version. Run: python smogcast.py train")
     times = joblib.load(sc.MODELS / "times.joblib") if (sc.MODELS / "times.joblib").exists() else None
     rows = model_inputs(weather, issued, pd.concat(known), today)
     rows_yesterday = model_inputs(weather, issued, pd.concat(known_yesterday), today - one_day)
 
-    ranges, new, new_times = forecast_range(), [], []
+    new, new_times = [], []
     for city, reading in current.items():
         inputs = rows_yesterday.loc[[city], saved["features"]]
         if complete(inputs):  # shown only when no forecast for today was saved
@@ -303,13 +299,12 @@ def update():
         if not complete(inputs) or clock - reading["time"] > pd.Timedelta(hours=6):
             continue
         value = float(saved["model"].predict(inputs)[0])
+        low, high = sc.likely_range(value, saved["misses"])
         about = {"city": city, "target_date": today + one_day, "issued_at": clock.floor("s")}
         reading["forecast"] = {**about, "pm25_last_24h": round(reading["last_24h"], 1),
-                               "forecast": round(value, 1), "low": round(value * ranges.loc[city, 0.1], 1),
-                               "high": round(value * ranges.loc[city, 0.9], 1), "actual": np.nan}
-        if "misses" in saved:  # models trained before the alarm was added have none
-            reading["forecast"] |= {name: round(float(sc.chance_above([value], saved["misses"], level)[0]), 2)
-                                    for name, level in sc.ALARM_LEVELS.items()}
+                               "forecast": round(value, 1), "low": round(low, 1), "high": round(high, 1), "actual": np.nan,
+                               **{name: round(float(sc.chance_above([value], saved["misses"], level)[0]), 2)
+                                  for name, level in sc.ALARM_LEVELS.items()}}
         # Islamabad's US monitor has its own daily pattern, so the city's sensors give it instead (step 9).
         by_time = times and (reading["pattern"] or city != "Islamabad")
         if by_time:
@@ -621,6 +616,13 @@ def alarm_text():
     return "In winter 2024-25 it would have warned of " + ", and ".join(parts) + "."
 
 
+def range_text():
+    scores = pd.read_csv(sc.RESULTS / "forecast_range.csv")
+    row = scores[(scores.data == "winter 2024-25") & (scores.range == "from past misses") & (scores.city == "both")].iloc[0]
+    return (f"The likely range is meant to hold on 8 of 10 days. It comes from earlier years, and in winter 2024-25 "
+            f"it held on {row.held} of {row.days} days.")
+
+
 def saved_chance(row):
     chance = getattr(row, ALARMS[row.city][0])
     return "not saved" if pd.isna(chance) else chance_text(chance)
@@ -691,7 +693,7 @@ Meteorological Agency and other weather services</li>
 <li>This is a student project, not an official warning.</li>
 <li>The live sensors are low-cost. After our correction they are typically off by about 30%.</li>
 <li>The worst smog days in Lahore tend to be forecast too low.</li>
-<li>The likely range for a forecast held on 8 of 10 days in our replay.</li></ul></section></main>""")
+<li>{range_text()}</li></ul></section></main>""")
     foot()
 
 

@@ -27,6 +27,7 @@ How the forecasts changed, step by step: what we tried, why, and whether it help
 | 10 | An estimate of tomorrow's mixing height | 14.34 to 14.38 | not scored | No gain, not used |
 | 11 | CAMS pollution forecast, optimistic check | see step 11 | not scored | Small at best, not used |
 | 12 | An alarm for hazardous days | unchanged | unchanged | **Catches more bad days**, with more false alarms |
+| 13 | A likely range that holds | unchanged | unchanged | **More honest**, about a quarter wider |
 
 ## Step 1: first models
 
@@ -291,6 +292,22 @@ These errors are not comparable with 14.27, because they cover fewer days. In th
 - **Be careful:** the method was chosen on the tuning years, but the winter and the replay had been looked at in earlier steps.
 - The webpage shows the chance for each city, using the same code (`past_misses` and `chance_above` in `smogcast.py`). Lahore is warned of hazardous days and Islamabad of very unhealthy ones. The chance is saved every night with the forecast.
 
+## Step 13: a likely range that holds
+
+**Why:** the page said its likely range held on 8 of 10 days. But the range was the middle 80% of the 2026 replay, checked on that same replay, so it had to hold on 8 of 10 days there.
+**What:** we checked it on other days, and compared it with a range made from the past misses that the alarm uses (step 12). Those come only from days before the ones being checked.
+
+| Share of days inside the range (aim: 80%) | From the replay | From past misses |
+|---|---|---|
+| Tuning years, 1,430 days | 61% | **80%** |
+| Winter 2024-25, 278 days | 69% | **85%** |
+| Live replay 2026, 198 days | 80%, its own days | 92% |
+
+**Result:** the first range was too narrow. The page now uses past misses. The high end is 1.74 times the low end, against 1.38 in Islamabad and 1.54 in Lahore before.
+
+- The forecast itself did not change.
+- The new range was a little too wide in the 2026 replay. We kept it, because narrowing it to fit the replay would repeat the first mistake.
+
 ## Where the recorded results are
 
 - Step 1: `results/first_run`
@@ -302,3 +319,4 @@ These errors are not comparable with 14.27, because they cover fewer days. In th
 - Step 10: `results/mixing_height.csv`, made by `experiments/mixing_height.py`
 - Step 11: `results/cams_forecast.csv`, made by `experiments/cams_forecast.py`
 - Step 12: `results/hazard_methods.csv` and `results/hazard_alarm.csv`, made by `experiments/hazard_alarm.py`
+- Step 13: `results/forecast_range.csv`, made by `experiments/forecast_range.py`

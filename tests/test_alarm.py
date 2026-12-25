@@ -23,6 +23,14 @@ class ChanceAbove(unittest.TestCase):
         self.assertEqual((chances[0], chances[-1]), (0, 1))
 
 
+class LikelyRange(unittest.TestCase):
+    def test_covers_the_middle_80_percent_of_past_misses(self):
+        misses = np.log(np.linspace(0.5, 1.5, 101))  # actual divided by forecast
+        low, high = sc.likely_range(200, misses)
+        self.assertAlmostEqual(low, 200 * 0.6, delta=0.5)
+        self.assertAlmostEqual(high, 200 * 1.4, delta=0.5)
+
+
 class PastMisses(unittest.TestCase):
     def test_the_last_year_is_never_learned_from(self):
         days = pd.date_range("2020-01-01", periods=800)
