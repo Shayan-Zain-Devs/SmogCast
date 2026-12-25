@@ -69,6 +69,14 @@
 .sc .today .when { justify-content: flex-start; }
 .sc .today .note { margin-top: 2px; }
 
+/* Chance of a very polluted day */
+.alarm { grid-column: 1 / -1; padding: 14px var(--edge) 18px; border-bottom: 1px solid var(--line); }
+.sc .alarm .when { justify-content: flex-start; }
+.sc .alarm b { font-size: 1.375rem; font-weight: 700; }
+.sc .alarm .note { margin-top: 2px; }
+.alarm.on { background: var(--brick); color: var(--white); }
+.sc .alarm.on .note { color: inherit; }
+
 /* Tomorrow by time of day */
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 48px; margin-top: 22px; }
 .sc .two h3 { font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
@@ -127,7 +135,7 @@
   .st-key-charts [data-testid="stHorizontalBlock"] { gap: 0; }
   .sc .photo { aspect-ratio: 2; }
   .sc .level, .sc .when { font-size: 1.125rem; }
-  .sc .today .when { min-height: 0; }
+  .sc .today .when, .sc .alarm .when { min-height: 0; }
   .sc .heading .times [lang="ur"] { margin-left: 4px; }
   .sc .times .air span { display: block; }
   .sc .advice { font-size: 1rem; }

@@ -71,6 +71,10 @@ TUNING_YEARS = [("2021-10-01", "2022-10-01"),
                 ("2022-10-01", "2023-10-01"),
                 ("2023-10-01", "2024-10-01")]
 BASELINE = "Tomorrow = today"
+# Levels the alarm watches, and the chance it warns from. With honest chances, 25%
+# is right when a missed day is three times as bad as a false alarm (step 12).
+ALARM_LEVELS = {"chance_very_unhealthy": 125.4, "chance_hazardous": 225.4}
+ALARM_FROM = 0.25
 
 
 # ---------------------------------------------------------------- download
@@ -313,6 +317,19 @@ def scores(actual, predicted):
             "R2": 1 - (error ** 2).sum() / ((actual - np.mean(actual)) ** 2).sum()}
 
 
+def past_misses(model, rows, columns):
+    """How far off a model was, as log ratios, on the last year of these rows, learning only from the days before it."""
+    cut = rows.target_date.max() - pd.Timedelta(days=365)
+    old, last = rows[rows.target_date < cut], rows[rows.target_date >= cut]
+    weights = day_weights(model.regressor.named_steps["model"], old.target) if hasattr(model, "regressor") else {}
+    return np.log(last.target.to_numpy() / clone(model, safe=False).fit(old[columns], old.target, **weights).predict(last[columns]))
+
+
+def chance_above(forecast, misses, level):
+    """The share of past misses that would carry a forecast over a level."""
+    return (np.log(np.asarray(forecast, dtype=float))[:, None] + misses > np.log(level)).mean(axis=1)
+
+
 def train(score_test=True):
     warnings.filterwarnings("ignore", category=ConvergenceWarning)
     table = add_features(load_merged())
@@ -362,7 +379,8 @@ def train(score_test=True):
     (RESULTS / "settings.json").write_text(json.dumps({"chosen": best, **settings}, indent=2), encoding="utf-8")
     # The saved model is refitted on every day, including the test period.
     final = clone(fitted[best]).fit(rows[columns], rows.target, **day_weights(FIVE_MODELS[best][0], rows.target))
-    joblib.dump({"name": best, "features": columns, "model": final,
+    # The alarm's misses come from the days before the test, when both cities still had a US monitor.
+    joblib.dump({"name": best, "features": columns, "model": final, "misses": past_misses(fitted[best], past, columns),
                  "trained_through": str(rows.target_date.max().date())}, MODELS / "smogcast.joblib")
 
 
