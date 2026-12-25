@@ -28,8 +28,9 @@ How the forecasts changed, step by step: what we tried, why, and whether it help
 | 11 | CAMS pollution forecast, optimistic check | see step 11 | not scored | Small at best, not used |
 | 12 | An alarm for hazardous days | unchanged | unchanged | **Catches more bad days**, with more false alarms |
 | 13 | A likely range that holds | unchanged | unchanged | **More honest**, about a quarter wider |
-| 14 | Ten more cities as extra training data | 14.00 at best | not scored | Small gain from Peshawar only |
+| 14 | Ten more cities as extra training data | 14.00 at best | not scored | Gain from Peshawar did not hold on fresh days, not used |
 | 15 | About 15 smaller ideas | 14.21 at best | not scored | No clear gain |
+| 17 | Learn from the live sensors too | not used here | not scored | Better on 2026 days, but could be luck |
 
 ## Step 1: first models
 
@@ -330,6 +331,7 @@ SVR with its present settings, extra days counting fully:
 - **It is the best of 78 versions**, so part of the gain may be luck. The range does not allow for that.
 - Severe days did not improve (45.3 against 44.8).
 - Ridge got worse with every group of cities.
+- **On fresh days it did worse.** In September to December 2026 its error was 11.63, against 11.20 for the present model (step 17). So we did not use it.
 
 ## Step 15: smaller ideas, and how far the error could fall
 
@@ -349,6 +351,25 @@ SVR with its present settings, extra days counting fully:
 
 **Result:** nothing gave a clear gain. Even tomorrow's actual weather would gain only about 0.4, so a better weather forecast is not the way to a much lower error.
 
+## Step 17: learning from the live sensors
+
+**Why:** the US monitors have stopped, so the model has learned nothing from Lahore since February 2025.
+**What:** add days measured by the live sensors since 22 February 2026, on the US scale. September to December 2026 is forecast month by month, and each month's model has seen only earlier days. Weather is ERA5, and readings run to midnight, so the numbers differ from the replay in step 7.
+
+| Learned from | Both cities | Lahore | Islamabad |
+|---|---|---|---|
+| Tomorrow = today | 15.52 | 23.97 | 7.07 |
+| US monitors only (present model) | 11.20 | 15.77 | 6.63 |
+| Sensor days count fully | 11.04 | 15.70 | 6.37 |
+| Sensor days count double | 10.90 | 15.55 | 6.25 |
+| Sensor days count 4 times | 10.82 | 15.63 | 6.01 |
+| Step 14's version, no sensor days | 11.63 | 16.30 | 6.96 |
+
+**Result:** every version with sensor days did a little better, but the gain could be luck: 0.16 when they count fully, with a 95% range of -0.13 to 0.49. It is worth repeating after this winter, when the sensors will have seen a whole smog season.
+
+- The sensors are converted to the US scale with data up to 5 December 2026, which overlaps these days. Every version shares that.
+- Four or five of Lahore's 35 sensors could not be downloaded.
+
 ## Where the recorded results are
 
 - Step 1: `results/first_run`
@@ -363,3 +384,4 @@ SVR with its present settings, extra days counting fully:
 - Step 13: `results/forecast_range.csv`, made by `experiments/forecast_range.py`
 - Step 14: `results/more_cities.csv`, made by `experiments/more_cities.py`
 - Step 15: `results/quick_checks.csv`, made by `experiments/quick_checks.py`
+- Step 17: `results/live_training.csv`, made by `experiments/live_training.py`
