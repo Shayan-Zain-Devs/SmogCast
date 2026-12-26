@@ -49,6 +49,11 @@
   -webkit-mask-image: linear-gradient(90deg, transparent 4%, rgba(0,0,0,.12) 16%, rgba(0,0,0,.6) 32%, #000 52%), linear-gradient(#000 60%, transparent 99%);
   mask-image: linear-gradient(90deg, transparent 4%, rgba(0,0,0,.12) 16%, rgba(0,0,0,.6) 32%, #000 52%), linear-gradient(#000 60%, transparent 99%);
   -webkit-mask-composite: source-in; mask-composite: intersect; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+@media (min-width: 1200px) { /* the Faisal Mosque fills its photo, so only the edge fades */
+  .sc .photo[src*="faisal"] {
+    -webkit-mask-image: linear-gradient(90deg, transparent, rgba(0,0,0,.35) 14%, #000 34%), linear-gradient(#000 60%, transparent 99%);
+    mask-image: linear-gradient(90deg, transparent, rgba(0,0,0,.35) 14%, #000 34%), linear-gradient(#000 60%, transparent 99%); }
+}
 .answer { position: relative; z-index: 2; box-sizing: border-box; max-width: 640px; padding: 100px var(--edge) 32px; }
 .sc .answer h1 { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; font-size: 1.375rem; font-weight: 600; font-stretch: 100%; line-height: 1.2; }
 .sc .answer h1 [lang="ur"] { font-size: 1.25rem; }
