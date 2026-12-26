@@ -1,0 +1,50 @@
+"""Run with: python -m unittest discover tests"""
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import webpage as web
+
+BAD, WORSE = "Unhealthy", "Very unhealthy"
+
+
+def day(night, morning, afternoon, evening):
+    return dict(zip(web.TIMES, (night, morning, afternoon, evening)))
+
+
+class BestTimes(unittest.TestCase):
+    def test_nothing_is_best_when_the_level_never_changes(self):
+        self.assertEqual(web.best_times(day(WORSE, WORSE, WORSE, WORSE)), ("Very unhealthy all day, so no time is clearly better.", []))
+        self.assertIn("any time is fine", web.best_times(day("Good", "Good", "Good", "Good"))[0])
+
+    def test_names_every_time_in_the_best_level(self):
+        self.assertEqual(web.best_times(day(WORSE, WORSE, BAD, WORSE)), ("Cleanest air: afternoon.", ["Afternoon"]))
+        self.assertEqual(web.best_times(day(WORSE, WORSE, BAD, BAD))[0], "Cleanest air: afternoon and evening.")
+        self.assertEqual(web.best_times(day(WORSE, BAD, BAD, BAD))[0], "Cleanest air: morning, afternoon and evening.")
+        self.assertEqual(web.best_times(day(BAD, WORSE, WORSE, WORSE))[0], "Cleanest air: night.")
+        self.assertEqual(web.best_times(day(BAD, WORSE, WORSE, BAD))[0], "Cleanest air: night and evening.")
+
+
+class PastMonth(unittest.TestCase):
+    def log(self, days):
+        dates = pd.date_range("2026-12-27", periods=days)
+        return pd.DataFrame({"city": "Lahore", "target_date": dates, "forecast": 100.0, "actual": 100.0})
+
+    def test_a_few_saved_days_do_not_replace_the_replay(self):
+        self.assertFalse(web.past_month(self.log(6))[1])
+
+    def test_a_week_of_saved_days_does(self):
+        rows, saved = web.past_month(self.log(40))
+        self.assertTrue(saved)
+        self.assertEqual(len(rows), 30)
+
+    def test_days_still_waiting_are_left_out(self):
+        self.assertFalse(web.past_month(self.log(10).assign(actual=np.nan))[1])
+
+
+if __name__ == "__main__":
+    unittest.main()
