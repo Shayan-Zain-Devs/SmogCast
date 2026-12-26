@@ -24,6 +24,14 @@ How the forecasts changed, step by step: what we tried, why, and whether it help
 | 6 | Satellite crop fires | 15.44 to 15.48 | 29.67 to 30.10 | No gain |
 | 7 | How the day is ending, and bad days count double | **14.27** | **25.11** | **Helped a lot** |
 | 8 | Peshawar's history as extra training data | 14.13 to 14.17 | not scored | Too small to be sure, not used |
+| 10 | An estimate of tomorrow's mixing height | 14.34 to 14.38 | not scored | No gain, not used |
+| 11 | CAMS pollution forecast, optimistic check | see step 11 | not scored | Small at best, not used |
+| 12 | An alarm for hazardous days | unchanged | unchanged | **Catches more bad days**, with more false alarms |
+| 13 | A likely range that holds | unchanged | unchanged | **More honest**, about a quarter wider |
+| 14 | Ten more cities as extra training data | 14.00 at best | not scored | Gain from Peshawar did not hold on fresh days, not used |
+| 15 | About 15 smaller ideas | 14.21 at best | not scored | No clear gain |
+| 16 | CAMS pollution forecast, fair test | 14.06 at best | not scored | Could be luck, not used |
+| 17 | Learn from the live sensors too | not used here | not scored | Better on 2026 days, but could be luck |
 
 ## Step 1: first models
 
@@ -226,6 +234,158 @@ It picked the cleanest quarter correctly on 64% of winter days in Lahore and 72%
 
 **Result:** useful for Lahore nights and mornings: "likely" came true 83% and 75% of the time. Islamabad has little fog to learn from and is much weaker. The page says "likely" only where that came true at least 6 times in 10. The reports come from the airports, so the motorway can be different.
 
+## Step 10: tomorrow's mixing height
+
+**Why:** mixing height, how far up the air mixes, has the strongest weather link to smog, but the model only sees today's value.
+**The problem:** Open-Meteo has no archive of mixing height forecasts made 48 hours ahead, in any of the 13 model options we checked. NOAA keeps older GFS files from 2021, which are very large and miss the first training years. The Copernicus Atmosphere Data Store lists mixing height in its CAMS forecasts from 2015, but needs an account. We tried neither, because of the upper limit below.
+**What:** we first measured the upper limit by giving the models tomorrow's actual mixing height. That is data leakage, so it is only a test and never a candidate. Then we tried two honest versions, both made from the 48-hour-old forecasts we already use: cloud, wind and warming by time of day, and an estimate of mixing height learned from them on earlier days. Every model was tuned again for each version.
+
+| Model | Now | Actual height (leaks) | Forecast details | Estimated height | Both |
+|---|---|---|---|---|---|
+| Ridge | 14.78 | 14.55 | 14.73 | 14.71 | 14.64 |
+| KNN | 17.95 | 17.74 | 17.97 | 17.78 | 18.05 |
+| SVR | **14.27** | 13.99 | 14.38 | 14.37 | 14.34 |
+| Random Forest | 15.50 | 15.39 | 15.55 | 15.55 | 15.62 |
+| MLP | 14.66 | 14.33 | 14.68 | 14.78 | 14.88 |
+
+**Result:** no gain. SVR got slightly worse with every honest version, and severe days did not improve (47.4 to 49.5 against 44.8). Even the actual mixing height would gain SVR only 0.29, with a 95% range of -0.09 to 0.66, and it does not help severe days. A better forecast of it is therefore unlikely to be worth the work. The model did not change and the winter test was not scored.
+
+## Step 11: the CAMS pollution forecast
+
+**Why:** Europe's CAMS model simulates smoke and dust moving across the region, which our inputs cannot see.
+**The problem:** a fair test needs CAMS forecasts issued by the end of yesterday. The free Open-Meteo archive starts in August 2022 and does not say when each value was forecast, so tomorrow's values may come from runs made tomorrow. The [Atmosphere Data Store](https://ads.atmosphere.copernicus.eu/datasets/cams-global-atmospheric-composition-forecasts) has forecasts from 2015 with their issue times, but needs an account.
+**What:** an optimistic check with the free archive, to see whether the full test is worth doing. If tomorrow's values do leak, this flatters CAMS.
+
+| Method | Days | Without CAMS | With CAMS | Gain (95% range) | Severe days |
+|---|---|---|---|---|---|
+| Correct SVR's forecast with the change CAMS expects | 1,127 | 12.89 | 12.68 | 0.21 (0.01 to 0.41) | 40.6 to 39.0 |
+| CAMS as an input to SVR, trained only on days that have it | 587 | 18.99 | 21.39 | -2.40 (-4.00 to -0.97) | 67.8 to 79.1 |
+
+These errors are not comparable with 14.27, because they cover fewer days. In the first method, one of the two years was corrected with a later year, which would not be possible in real use. The second method had only about a year to learn from.
+
+**Result:** CAMS carries a little new information: the change it expects has a correlation of 0.23 with SVR's misses in Lahore and 0.17 in Islamabad. But even this optimistic check gains about 2% at best. We did not use it. With the full archive from 2015 a model could learn more, so this does not rule CAMS out.
+
+## Step 12: an alarm for very polluted days
+
+**Why:** the forecast is too low on the worst days, so a rule like "warn when the forecast passes the limit" misses some of them.
+**What:** give the chance that tomorrow passes a level, and warn from 25%. That is the right point if a missed day is three times as bad as a false alarm. We set it from that reasoning and did not tune it.
+
+**Which method:** we compared two new classifiers with a simple idea: take SVR's forecast and see how often its past misses would carry it over the level. The simple idea had the lowest error in the chances (Brier score, lower is better), so no new model is needed.
+
+| Method | Hazardous (above 225.4) | Very unhealthy or worse (above 125.4) |
+|---|---|---|
+| SVR with its past misses | **0.0164** | **0.0339** |
+| Logistic regression | 0.0187 | 0.0385 |
+| Random Forest | 0.0194 | 0.0377 |
+
+**Are the chances honest?** Mostly. For "very unhealthy or worse", days given 25 to 50% came true 35% of the time, and days above 75% came true 96%. For "hazardous", days given 25 to 50% came true 60% of the time, but there were only 20 of them.
+
+**Days caught, with false alarms in brackets:**
+
+| Level and city | Data | Bad days | Forecast above the limit | Alarm from 25% | Same as today |
+|---|---|---|---|---|---|
+| Hazardous, Lahore | Tuning years | 113 | 98 (22) | **110** (28) | 94 (17) |
+| Hazardous, Lahore | Winter 2024-25 | 55 | 49 (9) | **54** (17) | 44 (11) |
+| Hazardous, Lahore | Live replay 2026 | 9 | 5 (3) | **9** (8) | 5 (4) |
+| Very unhealthy or worse, Islamabad | Tuning years | 56 | 45 (11) | **50** (34) | 44 (11) |
+| Very unhealthy or worse, Islamabad | Winter 2024-25 | 24 | 15 (6) | **20** (13) | 16 (8) |
+
+**Result:** the alarm catches more bad days in every row, at the cost of more false alarms. The forecast itself did not change.
+
+- **Islamabad's hazardous days cannot be warned of.** There were only 3 in the tuning years and the test winter, and every rule missed all of them.
+- **Be careful:** the method was chosen on the tuning years, but the winter and the replay had been looked at in earlier steps.
+- The webpage shows the chance for each city, using the same code (`past_misses` and `chance_above` in `smogcast.py`). Lahore is warned of hazardous days and Islamabad of very unhealthy ones. The chance is saved every night with the forecast.
+
+## Step 13: a likely range that holds
+
+**Why:** the page said its likely range held on 8 of 10 days. But the range was the middle 80% of the 2026 replay, checked on that same replay, so it had to hold on 8 of 10 days there.
+**What:** we checked it on other days, and compared it with a range made from the past misses that the alarm uses (step 12). Those come only from days before the ones being checked.
+
+| Share of days inside the range (aim: 80%) | From the replay | From past misses |
+|---|---|---|
+| Tuning years, 1,430 days | 61% | **80%** |
+| Winter 2024-25, 278 days | 69% | **85%** |
+| Live replay 2026, 198 days | 80%, its own days | 92% |
+
+**Result:** the first range was too narrow. The page now uses past misses. The high end is 1.74 times the low end, against 1.38 in Islamabad and 1.54 in Lahore before.
+
+- The forecast itself did not change.
+- The new range was a little too wide in the 2026 replay. We kept it, because narrowing it to fit the replay would repeat the first mistake.
+
+## Step 14: ten more cities as extra training data
+
+**Why:** with half of the training days the tuning error is 14.66, and with all of them 14.27 (step 15). It was still falling, so more days might help. Step 8 found a small gain from Peshawar.
+**What:** US monitors in ten cities, with the same cleaning, weather and inputs. Extra days are always earlier than the days being forecast, and errors are measured only on Lahore and Islamabad. "Change" means the model learns tomorrow's PM2.5 divided by today's.
+
+SVR with its present settings, extra days counting fully:
+
+| Extra cities | Level | Change |
+|---|---|---|
+| None | 14.27 | 14.21 |
+| Peshawar | 14.09 | **14.00** |
+| Delhi | 14.49 | 14.43 |
+| Peshawar, Delhi, Dhaka and Kathmandu | 14.43 | 14.41 |
+| All ten | 14.48 | 14.50 |
+
+**Result:** more days help only when the city is like ours. Peshawar with "change" gains 0.27, with a 95% range of 0.02 to 0.55.
+
+- **It is the best of 78 versions**, so part of the gain may be luck. The range does not allow for that.
+- Severe days did not improve (45.3 against 44.8).
+- Ridge got worse with every group of cities.
+- **On fresh days it did worse.** In September to December 2026 its error was 11.63, against 11.20 for the present model (step 17). So we did not use it.
+
+## Step 15: smaller ideas, and how far the error could fall
+
+**What:** one change at a time to the chosen SVR.
+
+| Idea | Tuning error | Gain (95% range) |
+|---|---|---|
+| Change from today | 14.21 | 0.07 (-0.04 to 0.19) |
+| Seven other pairs of C and gamma | 14.28 at best | -0.01 (-0.14 to 0.13) |
+| Two other values of epsilon | 14.29 at best | -0.02 (-0.22 to 0.20) |
+| Wind forecasts in 8 places around the cities | 14.29 | -0.01 (-0.34 to 0.34) |
+| One model per city | 14.31 | -0.04 (-0.32 to 0.26) |
+| More detail on how the evening is ending | 14.31 | -0.04 (-0.34 to 0.23) |
+| Dirtier days count more, by square root | 14.46 | -0.19 (-0.34 to -0.05) |
+| Dirtier days count more, in proportion | 15.14 | -0.87 (-1.29 to -0.46) |
+| Tomorrow's actual weather (leaks, limit only) | 13.91 | 0.36 (-0.14 to 0.83) |
+
+**Result:** nothing gave a clear gain. Even tomorrow's actual weather would gain only about 0.4, so a better weather forecast is not the way to a much lower error.
+
+## Step 16: a fair test of the CAMS pollution forecast
+
+**Why:** step 11 was only an optimistic check, because its free archive does not say when each forecast was made.
+**What:** the official archive does. We used the forecast made at 5 am today, which is published by about 3 pm, for every day from June 2019. "Change" is CAMS's tomorrow against its own today. "All three" adds its level and its highest value.
+
+| Model | Now | With CAMS's change | With all three |
+|---|---|---|---|
+| Ridge | 14.78 | 14.45 | 15.07 |
+| KNN | 17.95 | 17.81 | 17.46 |
+| SVR | 14.27 | **14.06** | 14.44 |
+| Random Forest | 15.50 | 15.43 | 16.46 |
+| MLP | 14.66 | 14.82 | 15.17 |
+
+**Result:** SVR gained 0.21, with a 95% range of -0.09 to 0.52, so it could be luck. Its severe days got worse (46.3 against 44.8). Ridge gained 0.34 (0.15 to 0.53) but still did not beat the present SVR. We left CAMS out and did not score the winter test.
+
+## Step 17: learning from the live sensors
+
+**Why:** the US monitors have stopped, so the model has learned nothing from Lahore since February 2025.
+**What:** add days measured by the live sensors since 22 February 2026, on the US scale. September to December 2026 is forecast month by month, and each month's model has seen only earlier days. Weather is ERA5, and readings run to midnight, so the numbers differ from the replay in step 7.
+
+| Learned from | Both cities | Lahore | Islamabad |
+|---|---|---|---|
+| Tomorrow = today | 15.52 | 23.97 | 7.07 |
+| US monitors only (present model) | 11.20 | 15.77 | 6.63 |
+| Sensor days count fully | 11.04 | 15.70 | 6.37 |
+| Sensor days count double | 10.90 | 15.55 | 6.25 |
+| Sensor days count 4 times | 10.82 | 15.63 | 6.01 |
+| Step 14's version, no sensor days | 11.63 | 16.30 | 6.96 |
+
+**Result:** every version with sensor days did a little better, but the gain could be luck: 0.16 when they count fully, with a 95% range of -0.13 to 0.49. It is worth repeating after this winter, when the sensors will have seen a whole smog season.
+
+- The sensors are converted to the US scale with data up to 5 December 2026, which overlaps these days. Every version shares that.
+- Five of Lahore's 35 sensors could not be downloaded.
+
 ## Where the recorded results are
 
 - Step 1: `results/first_run`
@@ -234,3 +394,11 @@ It picked the cleanest quarter correctly on 64% of winter days in Lahore and 72%
 - Step 7, replay on live sensors: `results/live_replay.csv`
 - Step 7, the current model: `results/model_comparison.csv` and `results/test_predictions.csv`
 - Step 9: `results/time_of_day.csv` and, for the live sensors, `results/time_of_day_live.csv`
+- Step 10: `results/mixing_height.csv`, made by `experiments/mixing_height.py`
+- Step 11: `results/cams_forecast.csv`, made by `experiments/cams_forecast.py`
+- Step 12: `results/hazard_methods.csv` and `results/hazard_alarm.csv`, made by `experiments/hazard_alarm.py`
+- Step 13: `results/forecast_range.csv`, made by `experiments/forecast_range.py`
+- Step 14: `results/more_cities.csv`, made by `experiments/more_cities.py`
+- Step 15: `results/quick_checks.csv`, made by `experiments/quick_checks.py`
+- Step 17: `results/live_training.csv`, made by `experiments/live_training.py`
+- Step 16: `results/cams_archive.csv`, made by `experiments/cams_download.py` and `experiments/cams_archive.py`
