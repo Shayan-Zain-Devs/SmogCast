@@ -1,8 +1,10 @@
 """Run with: python -m unittest discover tests"""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
+import joblib
 import numpy as np
 import pandas as pd
 
@@ -65,6 +67,27 @@ class PastMonth(unittest.TestCase):
 
     def test_days_still_waiting_are_left_out(self):
         self.assertFalse(web.past_month(self.log(10).assign(actual=np.nan))[1])
+
+
+class LastResult(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(setattr, web, "LAST", web.LAST)
+        web.LAST = Path(folder.name) / "last.joblib"
+
+    def test_shows_a_result_from_earlier_today(self):
+        joblib.dump(({"Lahore": {}}, web.now().normalize()), web.LAST)
+        self.assertEqual(web.last_result()[0], {"Lahore": {}})
+
+    def test_never_shows_yesterdays(self):
+        joblib.dump(({"Lahore": {}}, web.now() - pd.Timedelta(days=1)), web.LAST)
+        self.assertIsNone(web.last_result())
+
+    def test_a_missing_or_damaged_file_is_ignored(self):
+        self.assertIsNone(web.last_result())
+        web.LAST.write_bytes(b"broken")
+        self.assertIsNone(web.last_result())
 
 
 if __name__ == "__main__":
