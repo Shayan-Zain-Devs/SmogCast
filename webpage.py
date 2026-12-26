@@ -39,11 +39,11 @@ PHOTOS = {"Lahore": ("badshahi-mosque.jpg", "Domes of the Badshahi Mosque in haz
 COLORS = {"Lahore": "#a8321e", "Islamabad": "#1d5fa6"}
 # US EPA 2024 limits: highest PM2.5, highest AQI, name, colour
 CATEGORIES = [(9.0, 50, "Good", "#0c6b3c"), (35.4, 100, "Moderate", "#f3b61f"),
-              (55.4, 150, "Unhealthy for sensitive groups", "#dd7a1c"),
+              (55.4, 150, "Unhealthy for sensitive groups", "#c4610c"),
               (125.4, 200, "Unhealthy", "#a8321e"), (225.4, 300, "Very unhealthy", "#6b2a5b"),
               (325.4, 500, "Hazardous", "#3a0d14")]
-# Darker shades of the two colours that are too pale for text on white
-TEXT_COLORS = {"Moderate": "#8a6100", "Unhealthy for sensitive groups": "#b8560a"}
+# A darker shade of the one colour that is too pale for text on white
+TEXT_COLORS = {"Moderate": "#8a6100"}
 # The same names in Urdu, and what to do
 WORDS = {"Good": ("اچھی", "Good day to be outside."),
          "Moderate": ("درمیانی", "Fine for most people."),
@@ -397,6 +397,18 @@ def foot():
          f'<p><a href="{REPO}" target="_blank">GitHub</a></p></div></footer>')
 
 
+def color_guide(pm25, day):
+    """What each colour means, with the forecast's own level marked."""
+    level, items, low = aqi(pm25)[1], "", 0
+    for _, high, name, color in CATEGORIES:
+        here = name == level
+        items += (f'<li{" class=here" if here else ""} style="border-color:{color}"><b>{name}</b>'
+                  f'<span>{f"{low}+" if name == "Hazardous" else f"{low} to {high}"}</span>'
+                  + (f"<em>{day}</em>" if here else "") + "</li>")
+        low = high + 1
+    return f'<section class="guide"><h2>What the colours mean</h2><ul>{items}</ul></section>'
+
+
 def tomorrow(city, result, log):
     """The forecast to show for a city, the day it is for, and whether it is the saved one."""
     current, clock = result
@@ -467,7 +479,7 @@ def today_text(city, info, log):
 
 
 def details(city, result, log):
-    """The small print, closed until someone opens it."""
+    """The small print, open until someone closes it."""
     info, (forecast, target, saved) = result[0][city], tomorrow(city, result, log)
     pm, spread, taken = info["pm25"], info["spread"], info["time"]
     day = "today" if target == now().normalize() else "tomorrow"
@@ -486,7 +498,7 @@ def details(city, result, log):
         lines.append(("Today", today_text(city, info, log)))
     lines.append(("Fog", 'Fog means you can see less than 1 km near the city airport. It can be different on the motorway, so call '
                   'the Motorway Police on <a href="tel:130">130</a> before you drive.'))
-    return ('<details><summary>More details</summary><dl>'
+    return ('<details open><summary><h2>Details</h2><span class="toggle"></span></summary><dl>'
             + "".join(f"<div><dt>{name}</dt><dd>{text}</dd></div>" for name, text in lines) + "</dl></details>")
 
 
@@ -546,11 +558,30 @@ def days_right(rows):
     return sum(aqi(f)[1] == aqi(a)[1] for f, a in zip(rows.forecast, rows.actual))
 
 
-def record_line(city, log):
-    rows, saved = past_month(log)
-    rows = rows[rows.city == city]
-    return (f'<p>{"The" if saved else "In a replay, the"} air level was right on {days_right(rows)} of {len(rows)} past days. '
-            f'<a href="how-it-works?city={city.lower()}" target="_self">How it works</a></p>')
+PERIODS = {"Last 30 days": None, "Sep to Dec 2026, live sensors": REPLAY,
+           "Oct 2024 onwards, US monitors": sc.RESULTS / "test_predictions.csv"}
+
+
+def show_record(city, log):
+    """The city's past forecasts against the actual air."""
+    with st.container(key="record"):
+        title, choice = st.columns([2, 1], vertical_alignment="bottom")
+        path = PERIODS[choice.selectbox("Period", list(PERIODS))]
+        if path is None:
+            rows, saved = past_month(log)
+        else:
+            rows, saved = pd.read_csv(path, parse_dates=["target_date"]).rename(columns={"SVR": "forecast"}), False
+        rows = rows[rows.city == city]
+        text = f"The air level was right on {days_right(rows)} of {len(rows)} days. "
+        if path is not None:
+            error, simple = ((rows[column] - rows.actual).abs().mean() for column in ("forecast", sc.BASELINE))
+            text += f"The average error was {error:.1f} µg/m³, against {simple:.1f} for assuming tomorrow is like today. "
+        text += ("Each forecast was saved before its day began." if saved else
+                 "This is a replay: we worked these forecasts out afterwards, not in advance.")
+        with title:
+            html(f'<h2>Was the forecast right? {ur("کیا پیشگوئی درست تھی؟")}</h2>')
+        html(f"<p>{text}</p>{key(city)}")
+        st.altair_chart(chart(rows, city), width="stretch", theme=None)
 
 
 def choose(city):
@@ -568,23 +599,26 @@ def show_city():
                           type="primary" if name == city else "secondary")
         html(answer(city, result, failed, log))
     if result is not None:
-        html(show_times(city, result) + f'<div class="under">{record_line(city, log)}{details(city, result, log)}</div>')
+        forecast, target, _ = tomorrow(city, result, log)
+        day = "Today" if target == now().normalize() else "Tomorrow"
+        html((color_guide(forecast["forecast"], day) if forecast is not None else "") + show_times(city, result))
+    show_record(city, log)
+    if result is not None:
+        html(f'<div class="under">{details(city, result, log)}</div>')
 
 
-def chart(data, city, unit="AQI"):
+def chart(data, city):
     """The actual air as bars (or an area for long periods) and the forecast as a line."""
     data = data.set_index("target_date")[["forecast", "actual"]].asfreq("D").rename_axis("day").reset_index()
-    if unit == "AQI":
-        for column in ("forecast", "actual"):
-            data[column] = data[column].map(lambda v: aqi(v)[0], na_action="ignore")
+    for column in ("forecast", "actual"):
+        data[column] = data[column].map(lambda v: aqi(v)[0], na_action="ignore")
     short = len(data) <= 45
     font = "Anek Latin, Segoe UI, sans-serif"
     axis = alt.Axis(format="%d %b" if short else "%b %Y", grid=False, labelAngle=0, tickCount=5, domainColor="#4a5b50")
     if short:  # date labels at noon, under the middle of their bars
         axis.values = [alt.DateTime(year=d.year, month=d.month, date=d.day, hours=12) for d in data.day[::len(data) // 5 + 1]]
     x = alt.X("day:T", title=None, axis=axis)
-    y_axis = alt.Axis(values=[100, 200, 300, 400, 500]) if unit == "AQI" else alt.Axis(tickCount=5)
-    y = alt.Y("actual:Q", title=unit, axis=y_axis)
+    y = alt.Y("actual:Q", title="AQI", axis=alt.Axis(values=[100, 200, 300, 400, 500]))
     tips = [alt.Tooltip("day:T", title="Day", format="%d %b %Y"),
             alt.Tooltip("forecast:Q", title="Forecast", format=".0f"),
             alt.Tooltip("actual:Q", title="Actual", format=".0f")]
@@ -594,7 +628,7 @@ def chart(data, city, unit="AQI"):
     smog, line = "#a39478", COLORS[city]
     air = (base.mark_bar(color=smog, width=alt.RelativeBandSize(0.72)) if short
            else base.mark_area(color=smog, opacity=0.75)).encode(y=y)
-    says = base.encode(y=alt.Y("forecast:Q", title=unit))
+    says = base.encode(y=alt.Y("forecast:Q", title="AQI"))
     layers = [air, says.mark_line(color="white", strokeWidth=6)] if short else [air]
     layers.append(says.mark_line(color=line, strokeWidth=3 if short else 1.8))
     if short:
@@ -611,32 +645,10 @@ def key(city):
             f'<span><i class="air"></i>Actual air</span></div>')
 
 
-def two_charts(data):
-    with st.container(key="charts"):
-        for column, city in zip(st.columns(2, gap="large"), sc.CITIES):
-            rows = data[data.city == city]
-            if rows.empty:
-                continue
-            with column:
-                html(f'<div class="charthead"><h3>{city}</h3><p>Right air level on {days_right(rows)} of {len(rows)} days.</p>{key(city)}</div>')
-                st.altair_chart(chart(rows, city), width="stretch", theme=None)
-
-
 def forecast_page():
     top("Forecast")
     show_city()
     foot()
-
-
-def show_record():
-    """The last month of forecasts against the actual air."""
-    rows, saved = past_month(read_log())
-    first, last = rows.target_date.min(), rows.target_date.max()
-    text = ("Each forecast was saved before its day began." if saved else
-            f"This is a replay of {first.day} {first:%b} to {last.day} {last:%b}. We worked these forecasts out afterwards. "
-            "Forecasts saved in advance will replace them here once there is a week of them.")
-    html(f'<div class="more"><h2>Was the forecast right?</h2><p>{text}</p></div>')
-    two_charts(rows)
 
 
 def score_table():
@@ -708,22 +720,6 @@ chance that the day passes a dangerous level. From {sc.ALARM_FROM:.0%} we show a
 <section><h2>How far off it is</h2>
 <p>Average error in µg/m³ of PM2.5, on days the models had not learned from. Lower is better. The winter days were
 checked several times while we built this, so those numbers are slightly optimistic.</p>{score_table()}</section></main>""")
-
-    show_record()
-    with st.container(key="replay"):
-        html('<div class="more"><h2>Replay of past days</h2><p>What the model would have said on days that had already '
-             'happened. None of this was published in advance.</p></div>')
-        periods = {"Sep to Dec 2026, live sensors": REPLAY, "Oct 2024 onwards, US monitors": sc.RESULTS / "test_predictions.csv"}
-        left, right = st.columns([2, 1])
-        path = periods[left.selectbox("Period", list(periods))]
-        city = right.selectbox("City", list(sc.CITIES))
-        replay = pd.read_csv(path, parse_dates=["target_date"]).rename(columns={"SVR": "forecast"})
-        replay = replay[replay.city == city]
-        error = (replay.forecast - replay.actual).abs().mean()
-        simple = (replay[sc.BASELINE] - replay.actual).abs().mean()
-        html(f'<p>{len(replay)} days. Average error {error:.1f} µg/m³, against {simple:.1f} for assuming tomorrow is like '
-             f'today.</p>{key(city)}')
-        st.altair_chart(chart(replay, city, "µg/m³"), width="stretch", theme=None)
 
     log = read_log().sort_values(["target_date", "city"], ascending=[False, True])
     rows = "".join(

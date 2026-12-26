@@ -29,6 +29,15 @@ class BestTimes(unittest.TestCase):
         self.assertEqual(web.best_times(day(BAD, WORSE, WORSE, BAD))[0], "Cleanest air: night and evening.")
 
 
+class ColourGuide(unittest.TestCase):
+    def test_names_every_level_and_marks_only_the_forecast(self):
+        guide = web.color_guide(180, "Tomorrow")
+        self.assertTrue(all(name in guide for *_, name, _ in web.CATEGORIES))
+        self.assertEqual(guide.count("Tomorrow"), 1)
+        self.assertLess(guide.index("Very unhealthy"), guide.index("Tomorrow"))
+        self.assertLess(guide.index("Tomorrow"), guide.index("Hazardous"))
+
+
 class PastMonth(unittest.TestCase):
     def log(self, days):
         dates = pd.date_range("2026-12-27", periods=days)

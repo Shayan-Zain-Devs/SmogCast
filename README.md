@@ -2,7 +2,7 @@
 
 SmogCast forecasts tomorrow's average PM2.5 (fine particle pollution) for Lahore and Islamabad, Pakistan. It also estimates the air and the chance of fog in each quarter of the day.
 
-`smogcast.py` downloads the data, cleans and merges it, and trains and compares five models. `webpage.py` is the webpage: a simple page with tomorrow's forecast for one city at a time, and a second page on how it works and how past forecasts did. Its look is in `design/` and its photos are in `static/`.
+`smogcast.py` downloads the data, cleans and merges it, and trains and compares five models. `webpage.py` is the webpage: a simple page with one city at a time, showing tomorrow's forecast and how past forecasts did, and a second page on how it works. Its look is in `design/` and its photos are in `static/`.
 
 - [EXPERIMENTS.md](EXPERIMENTS.md) tells the story of what we tried, what helped and what did not.
 - [notebooks/SmogCast.ipynb](notebooks/SmogCast.ipynb) explains the data and models with charts.
