@@ -49,7 +49,9 @@ class PastMisses(unittest.TestCase):
 class AlarmOnThePage(unittest.TestCase):
     def test_warns_from_the_alarm_level(self):
         self.assertIn("Warning", web.alarm_line("Lahore", {"chance_hazardous": 0.25}, "tomorrow"))
-        self.assertNotIn("Warning", web.alarm_line("Lahore", {"chance_hazardous": 0.24}, "tomorrow"))
+
+    def test_shows_nothing_below_the_alarm_level(self):
+        self.assertEqual(web.alarm_line("Lahore", {"chance_hazardous": 0.24}, "tomorrow"), "")
 
     def test_islamabad_uses_the_level_it_can_be_warned_of(self):
         self.assertIn("very unhealthy", web.alarm_line("Islamabad", {"chance_very_unhealthy": 0.4}, "tomorrow").lower())

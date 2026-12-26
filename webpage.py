@@ -34,13 +34,16 @@ ALARMS = {"Lahore": ("chance_hazardous", "a hazardous day", "خطرناک دن �
           "Islamabad": ("chance_very_unhealthy", "a very unhealthy day or worse", "انتہائی مضرِ صحت دن کا امکان")}
 REPO = "https://github.com/Shayan-Zain-Devs/SmogCast"
 URDU = {"Lahore": "لاہور", "Islamabad": "اسلام آباد"}
-LANDMARK = {"Lahore": "Badshahi Mosque", "Islamabad": "Faisal Mosque and the Margalla Hills"}
+PHOTOS = {"Lahore": ("badshahi-mosque.jpg", "Domes of the Badshahi Mosque in haze"),
+          "Islamabad": ("faisal-mosque.jpg", "Faisal Mosque and the Margalla Hills")}
 COLORS = {"Lahore": "#a8321e", "Islamabad": "#1d5fa6"}
 # US EPA 2024 limits: highest PM2.5, highest AQI, name, colour
 CATEGORIES = [(9.0, 50, "Good", "#0c6b3c"), (35.4, 100, "Moderate", "#f3b61f"),
               (55.4, 150, "Unhealthy for sensitive groups", "#dd7a1c"),
               (125.4, 200, "Unhealthy", "#a8321e"), (225.4, 300, "Very unhealthy", "#6b2a5b"),
               (325.4, 500, "Hazardous", "#3a0d14")]
+# Darker shades of the two colours that are too pale for text on white
+TEXT_COLORS = {"Moderate": "#8a6100", "Unhealthy for sensitive groups": "#b8560a"}
 # The same names in Urdu, and what to do
 WORDS = {"Good": ("اچھی", "Good day to be outside."),
          "Moderate": ("درمیانی", "Fine for most people."),
@@ -374,61 +377,66 @@ def day_text(day):
     return f"{day:%a} {day.day} {day:%b}"
 
 
+def chosen_city():
+    """The city in the page's address, so it survives a reload and can be shared."""
+    asked = st.query_params.get("city", "").title()
+    return asked if asked in sc.CITIES else list(sc.CITIES)[0]
+
+
 def top(active):
-    links = "".join(f'<a href="{path}" target="_self"{" aria-current=page" if name == active else ""}>{name}</a>'
+    city = chosen_city().lower()
+    links = "".join(f'<a href="{path}?city={city}" target="_self"{" aria-current=page" if name == active else ""}>{name}</a>'
                     for name, path in [("Forecast", "./"), ("How it works", "how-it-works")])
-    html(f'<header class="top"><a class="name" href="./" target="_self">SmogCast</a><nav>{links}</nav></header>'
+    html(f'<header class="top"><a class="name" href="./?city={city}" target="_self">SmogCast</a><nav>{links}</nav></header>'
          f'<div class="tiles"></div>')
 
 
 def foot():
     html(f'<footer class="foot"><div class="tiles"></div><div><p>A student project, not an official warning.</p>'
-         f'<p><a href="how-it-works" target="_self">Sources and method</a></p>'
+         f'<p><a href="how-it-works?city={chosen_city().lower()}" target="_self">Sources and method</a></p>'
          f'<p><a href="{REPO}" target="_blank">GitHub</a></p></div></footer>')
 
 
-def reading(when, when_urdu, pm25, note, advice=False):
-    _, name, _ = aqi(pm25)
-    steps = "".join(f'<i style="background:{color}"{" class=on" if level == name else ""}></i>'
-                    for _, _, level, color in CATEGORIES)
-    urdu, action = WORDS[name]
-    return (f'<div class="reading"><p class="when">{when} {ur(when_urdu)}</p>'
-            f'<p class="number">{aqi_text(pm25)}<small>AQI</small></p><div class="scale" aria-hidden="true">{steps}</div>'
-            f'<p class="level">{name} {ur(urdu)}</p>'
-            + (f'<p class="advice">{action}</p>' if advice else "") + f'<p class="note">{note}</p></div>')
+def tomorrow(city, result, log):
+    """The forecast to show for a city, the day it is for, and whether it is the saved one."""
+    current, clock = result
+    target = clock.normalize() + pd.Timedelta(days=1)
+    kept = log[(log.city == city) & (log.target_date == target)]
+    return (kept.iloc[0] if len(kept) else current[city].get("forecast")), target, len(kept) > 0
 
 
-def city_panel(city, result, failed, log):
-    """The city's name and photo, with the air now and tomorrow under it."""
-    today = now().normalize()
+def is_old(taken):
+    return now() - taken > pd.Timedelta(hours=6)
+
+
+def answer(city, result, failed, log):
+    """The city's photo with tomorrow's number, what it means and what to do."""
+    file, alt_text = PHOTOS[city]
+    photo = f'<img class="photo" src="app/static/{file}" alt="{alt_text}">'
     if result is None:
         body = ("The live sensors are not answering. We will try again in a few minutes." if failed
                 else "Reading the sensors. This takes about a minute and a half.")
-        body = f'<p class="waiting">{body}</p>'
+        return f'<section class="stage">{photo}<div class="answer"><h1>{city}</h1><p class="do">{body}</p></div></section>'
+    forecast, target, _ = tomorrow(city, result, log)
+    # Just after midnight the newest forecast can already be for today.
+    day, urdu = ("Today", "آج") if target == now().normalize() else ("Tomorrow", "آنے والا کل")
+    body = f'<h1>{day}, {target:%A} {ur(urdu)}</h1>'
+    if forecast is None:
+        body += '<p class="do">No forecast right now. Some data is missing.</p>'
     else:
-        current, clock = result
-        info = current[city]
-        pm, spread, taken = info["pm25"], info["spread"], info["time"]
-        old = now() - taken > pd.Timedelta(hours=6)
-        body = reading("Last reading" if old else f"Latest, {taken.hour % 12 or 12}&nbsp;{taken:%p}", "آخری پیمائش" if old else "تازہ ترین", pm,
-                       f"Estimate for {clock_text(taken) + ', ' + day_text(taken) if old else 'this hour only'}. "
-                       f"Likely {aqi_text(pm / spread)} to {aqi_text(pm * spread)}.")
-        target = clock.normalize() + pd.Timedelta(days=1)
-        kept = log[(log.city == city) & (log.target_date == target)]
-        shown = kept.iloc[0] if len(kept) else info.get("forecast")
-        # Just after midnight the newest forecast can already be for today.
-        when, urdu = ("Today", "آج") if target == today else ("Tomorrow", "آنے والا کل")
-        if shown is None:
-            body += f'<div class="reading"><p class="when">{when} {ur(urdu)}</p><p>No forecast right now. Some data is missing.</p></div>'
-        else:
-            alarm = alarm_line(city, shown, when.lower())
-            body += reading(f"{when}, {day_text(target)}", urdu, shown["forecast"],
-                            f"Day average, likely {aqi_text(shown['low'])} to {aqi_text(shown['high'])}. "
-                            + ("Final forecast." if len(kept) else "Early estimate, final after 10 PM."), advice=True) + alarm
-    if result is not None:
-        body += today_line(city, result[0][city], log)
-    return (f'<section class="city {city.lower()}"><div class="sign"><h2><span class="en">{city}</span>{ur(URDU[city])}</h2></div>'
-            f'<img class="photo" src="app/static/{city.lower()}.jpg" alt="{LANDMARK[city]}"><div class="readings">{body}</div></section>')
+        _, name, color = aqi(forecast["forecast"])
+        level_urdu, action = WORDS[name]
+        body = (alarm_line(city, forecast, day.lower()) + body
+                + f'<p class="number" style="color:{TEXT_COLORS.get(name, color)}">{aqi_text(forecast["forecast"])}<small>AQI</small></p>'
+                f'<p class="level">{name}</p><p class="level-urdu">{ur(level_urdu)}</p><p class="do">{action}</p>')
+    info = result[0][city]
+    around = [f'{"Last reading" if is_old(info["time"]) else "Right now"}: <b>{aqi_text(info["pm25"])}</b>']
+    for other in sc.CITIES:
+        theirs = tomorrow(other, result, log)[0]
+        if other != city and theirs is not None:
+            around.append(f'{other} {day.lower()}: <b>{aqi_text(theirs["forecast"])}</b>')
+    body += '<p class="around">' + "".join(f"<span>{part}</span>" for part in around) + "</p>"
+    return f'<section class="stage">{photo}<div class="answer">{body}</div></section>'
 
 
 def chance_text(chance):
@@ -436,30 +444,50 @@ def chance_text(chance):
 
 
 def alarm_line(city, forecast, day):
-    """The chance of a very polluted day, and a warning when it is high enough."""
+    """A warning, only when a very polluted day is likely enough."""
     column, what, urdu = ALARMS[city]
     chance = forecast.get(column, np.nan)
-    if pd.isna(chance):
+    if pd.isna(chance) or chance < sc.ALARM_FROM:
         return ""
-    warn = chance >= sc.ALARM_FROM
-    return (f'<div class="alarm{" on" if warn else ""}"><p class="when">{"Warning for " + day if warn else "No warning for " + day} {ur(urdu)}</p>'
-            f'<p>Chance of {what}: <b>{chance_text(chance)}</b></p><p class="note">We warn from {sc.ALARM_FROM:.0%}, to miss fewer bad days. '
-            f'Some warnings will be false alarms.</p></div>')
+    return (f'<div class="alarm"><p class="when">Warning for {day} {ur(urdu)}</p>'
+            f'<p>Chance of {what}: <b>{chance_text(chance)}</b></p></div>')
 
 
-def today_line(city, info, log):
+def today_text(city, info, log):
     """What was forecast for today, next to today's air so far."""
     today = now().normalize()
     kept = log[(log.city == city) & (log.target_date == today)]
     value = kept.iloc[0].forecast if len(kept) else info.get("today_replay")
-    if value is None or info["time"] < today or info["time"].normalize() != today:
+    if value is None or info["time"].normalize() != today:
         return ""  # just after midnight there is nothing to compare yet
-    said = "Saved before the day began." if len(kept) else "Replay: worked out afterwards, not saved in advance."
+    said = "saved before the day began" if len(kept) else "worked out afterwards, not saved in advance"
     so_far = info["today_so_far"]
-    actual = (f"Average so far today <b>{aqi_text(so_far)}</b> {aqi(so_far)[1]}, midnight to {clock_text(info['time'])}." if so_far
-              else "Not enough readings yet.")
-    return (f'<div class="today"><p class="when">Today, {day_text(today)} {ur("آج")}</p>'
-            f'<p>Forecast for the whole day <b>{aqi_text(value)}</b> {aqi(value)[1]}.<br>{actual}</p><p class="note">{said}</p></div>')
+    return (f'The forecast for today was {aqi_text(value)}, {said}. '
+            + (f"The average so far is {aqi_text(so_far)}." if so_far else "There are not enough readings yet to compare."))
+
+
+def details(city, result, log):
+    """The small print, closed until someone opens it."""
+    info, (forecast, target, saved) = result[0][city], tomorrow(city, result, log)
+    pm, spread, taken = info["pm25"], info["spread"], info["time"]
+    day = "today" if target == now().normalize() else "tomorrow"
+    lines = []
+    if forecast is not None:
+        lines.append((day.title(), f'The number is the average for {day_text(target)}, likely {aqi_text(forecast["low"])} to '
+                      f'{aqi_text(forecast["high"])}. ' + ("This is the final forecast." if saved else "It is an early estimate, final after 10 PM.")))
+        column, what, _ = ALARMS[city]
+        chance = forecast.get(column, np.nan)
+        if not pd.isna(chance):
+            lines.append(("Warnings", f"The chance of {what} is {chance_text(chance)}. We warn from {sc.ALARM_FROM:.0%}, to miss "
+                          "fewer bad days, so some warnings will be false alarms."))
+    lines.append(("Last reading" if is_old(taken) else "Right now", f"Read at {clock_text(taken)}, {day_text(taken)}. An estimate for that hour, likely "
+                  f"{aqi_text(pm / spread)} to {aqi_text(pm * spread)}."))
+    if today_text(city, info, log) and day == "tomorrow":
+        lines.append(("Today", today_text(city, info, log)))
+    lines.append(("Fog", 'Fog means you can see less than 1 km near the city airport. It can be different on the motorway, so call '
+                  'the Motorway Police on <a href="tel:130">130</a> before you drive.'))
+    return ('<details><summary>More details</summary><dl>'
+            + "".join(f"<div><dt>{name}</dt><dd>{text}</dd></div>" for name, text in lines) + "</dl></details>")
 
 
 def fog_word(chance, city, block, record):
@@ -471,42 +499,76 @@ def fog_word(chance, city, block, record):
     return "Possible" if chance >= 0.2 else "Low"
 
 
-def show_times(result):
+def best_times(levels):
+    """What to say about the parts of a day, and which are in a better air level than the rest."""
+    order = [name for *_, name, _ in CATEGORIES]
+    best = min(levels.values(), key=order.index)
+    if len(set(levels.values())) == 1:
+        return f"{best} all day, so " + ("any time is fine." if best in ("Good", "Moderate") else "no time is clearly better."), []
+    blocks = [block for block, level in levels.items() if level == best]
+    names = " and ".join(block.lower() for block in blocks).replace(" and ", ", ", len(blocks) - 2 if len(blocks) > 2 else 0)
+    return f"Cleanest air: {names}.", blocks
+
+
+def show_times(city, result):
     """Tomorrow's air and fog in each quarter of the day."""
-    if result is None:
-        return
     current, clock = result
     target = clock.normalize() + pd.Timedelta(days=1)
-    saved, record = read_times(), pd.read_csv(sc.RESULTS / "time_of_day.csv")
+    saved = read_times()
+    kept = saved[(saved.city == city) & (saved.target_date == target)] if saved is not None else []
+    row = kept.iloc[0] if len(kept) else current[city].get("times")
+    if row is None:
+        return ""
+    record = pd.read_csv(sc.RESULTS / "time_of_day.csv")
     record = record[record.forecast == "Fog"].set_index(["city", "time"])
-    tables = ""
-    for city in sc.CITIES:
-        kept = saved[(saved.city == city) & (saved.target_date == target)] if saved is not None else []
-        row = kept.iloc[0] if len(kept) else current[city].get("times")
-        if row is None:
-            continue
-        lines = ""
-        for block, (hours, urdu) in TIMES.items():
-            _, name, color = aqi(row[block])
-            fog = fog_word(row[f"fog_{block}"], city, block, record)
-            lines += (f'<tr><th scope="row">{block} {ur(urdu)}<span>{hours}</span></th>'
-                      f'<td class="air"><i style="background:{color}"></i><b>{aqi_text(row[block])}</b> <span>{name}</span></td>'
-                      f'<td class="fog {fog.split()[0].lower()}">{fog}</td></tr>')
-        tables += (f'<div><h3>{city}</h3><table class="times"><tr><th>Time</th><th>Air (AQI)</th><th>Fog</th></tr>{lines}</table></div>')
-    if tables:
-        day = "today" if target == now().normalize() else "tomorrow"
-        html(f'<div class="heading"><div class="pair"><h2>When to go out {day}</h2>{ur("کل کس وقت نکلیں؟" if day == "tomorrow" else "آج کس وقت نکلیں؟")}</div>'
-             f'<p>{day_text(target)}. Estimates for each part of the day.</p><div class="two">{tables}</div>'
-             f'<p class="drive"><b>Driving?</b> Fog here means you can see less than 1 km near the city airport. It can be '
-             f'different on the motorway, so call the Motorway Police on <a href="tel:130">130</a> before you leave.</p></div>')
+    said, best = best_times({block: aqi(row[block])[1] for block in TIMES})
+    blocks = ""
+    for block, (hours, _) in TIMES.items():
+        _, name, color = aqi(row[block])
+        fog = fog_word(row[f"fog_{block}"], city, block, record)
+        notes = ['<b class="best">Cleanest</b>'] * (block in best) + [f"Fog {fog.lower()}"] * (fog in ("Likely", "Possible"))
+        blocks += (f'<li style="border-color:{color}"><p class="part">{block} <span>{hours}</span></p>'
+                   f'<p class="value">{aqi_text(row[block])}</p>'
+                   + (f"<p>{name}</p>" if best else "") + (f'<p>{", ".join(notes)}</p>' if notes else "") + "</li>")
+    day, urdu = ("today", "آج کس وقت نکلیں؟") if target == now().normalize() else ("tomorrow", "کل کس وقت نکلیں؟")
+    return f'<section class="times"><h2>When to go out {day} {ur(urdu)}</h2><p>{said}</p><ul>{blocks}</ul></section>'
+
+
+def past_month(log):
+    """Thirty days of forecasts and what happened: saved ones after a week of them, a replay until then."""
+    done = log.dropna(subset=["actual"])
+    saved = done.target_date.nunique() >= 7
+    rows = done if saved else pd.read_csv(REPLAY, parse_dates=["target_date"])
+    return rows[rows.target_date > rows.target_date.max() - pd.Timedelta(days=30)], saved
+
+
+def days_right(rows):
+    return sum(aqi(f)[1] == aqi(a)[1] for f, a in zip(rows.forecast, rows.actual))
+
+
+def record_line(city, log):
+    rows, saved = past_month(log)
+    rows = rows[rows.city == city]
+    return (f'<p>{"The" if saved else "In a replay, the"} air level was right on {days_right(rows)} of {len(rows)} past days. '
+            f'<a href="how-it-works?city={city.lower()}" target="_self">How it works</a></p>')
+
+
+def choose(city):
+    st.query_params["city"] = city.lower()
 
 
 @st.fragment(run_every="10s")
-def show_cities():
+def show_city():
     result, failed = live()
-    log = read_log()
-    html('<div class="cities">' + "".join(city_panel(city, result, failed, log) for city in sc.CITIES) + "</div>")
-    show_times(result)
+    log, city = read_log(), chosen_city()
+    with st.container(key="stage"):
+        with st.container(key="switch", horizontal=True):
+            for name in sc.CITIES:
+                st.button(f"{name}&ensp;{URDU[name]}", key=f"go-{name.lower()}", on_click=choose, args=(name,),
+                          type="primary" if name == city else "secondary")
+        html(answer(city, result, failed, log))
+    if result is not None:
+        html(show_times(city, result) + f'<div class="under">{record_line(city, log)}{details(city, result, log)}</div>')
 
 
 def chart(data, city, unit="AQI"):
@@ -555,29 +617,26 @@ def two_charts(data):
             rows = data[data.city == city]
             if rows.empty:
                 continue
-            right = sum(aqi(f)[1] == aqi(a)[1] for f, a in zip(rows.forecast, rows.actual))
             with column:
-                html(f'<div class="charthead"><h3>{city}</h3><p>Right air level on {right} of {len(rows)} days.</p>{key(city)}</div>')
+                html(f'<div class="charthead"><h3>{city}</h3><p>Right air level on {days_right(rows)} of {len(rows)} days.</p>{key(city)}</div>')
                 st.altair_chart(chart(rows, city), width="stretch", theme=None)
 
 
 def forecast_page():
     top("Forecast")
-    show_cities()
-    done = read_log().dropna(subset=["actual"])
-    replay = pd.read_csv(REPLAY, parse_dates=["target_date"])
-    last = replay.target_date.max()
-    replay = replay[replay.target_date > last - pd.Timedelta(days=30)]
-    title = f'<div class="pair"><h2>Was the forecast right?</h2>{ur("کیا پیشگوئی درست تھی؟")}</div>'
-    if len(done):
-        html(f'<div class="heading">{title}<p>Each forecast was saved before its day began.</p></div>')
-        two_charts(done[done.target_date > done.target_date.max() - pd.Timedelta(days=30)])
-    else:
-        first = replay.target_date.min()
-        html(f'<div class="heading">{title}<p>This is a replay of {first.day} {first:%b} to {last.day} {last:%b}. We worked '
-             f'these forecasts out afterwards. Forecasts saved in advance will replace them here.</p></div>')
-        two_charts(replay)
+    show_city()
     foot()
+
+
+def show_record():
+    """The last month of forecasts against the actual air."""
+    rows, saved = past_month(read_log())
+    first, last = rows.target_date.min(), rows.target_date.max()
+    text = ("Each forecast was saved before its day began." if saved else
+            f"This is a replay of {first.day} {first:%b} to {last.day} {last:%b}. We worked these forecasts out afterwards. "
+            "Forecasts saved in advance will replace them here once there is a week of them.")
+    html(f'<div class="more"><h2>Was the forecast right?</h2><p>{text}</p></div>')
+    two_charts(rows)
 
 
 def score_table():
@@ -650,6 +709,7 @@ chance that the day passes a dangerous level. From {sc.ALARM_FROM:.0%} we show a
 <p>Average error in µg/m³ of PM2.5, on days the models had not learned from. Lower is better. The winter days were
 checked several times while we built this, so those numbers are slightly optimistic.</p>{score_table()}</section></main>""")
 
+    show_record()
     with st.container(key="replay"):
         html('<div class="more"><h2>Replay of past days</h2><p>What the model would have said on days that had already '
              'happened. None of this was published in advance.</p></div>')
@@ -686,9 +746,9 @@ Meteorological Agency and other weather services</li>
 <a href="https://aviationweather.gov" target="_blank">aviationweather.gov</a></li>
 <li>AQI scale: US EPA 2024, for PM2.5 only. Other apps may use other scales, sensors or hours.</li></ul></section>
 <section><h2>Photos</h2><ul>
-<li><a href="https://commons.wikimedia.org/w/index.php?curid=42177066" target="_blank">Badshahi Mosque, Lahore</a>, by Zaki Imtiaz</li>
-<li><a href="https://commons.wikimedia.org/w/index.php?curid=43343063" target="_blank">Faisal Mosque, Islamabad</a>, by Ahmad Haq</li></ul>
-<p>Both are from Wikimedia Commons, cropped, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank">CC BY-SA 4.0</a>.</p></section>
+<li><a href="https://unsplash.com/photos/a-large-white-and-red-building-surrounded-by-trees-qme-nmhIZA8" target="_blank">Badshahi Mosque, Lahore</a>, by Malik Tayyab</li>
+<li><a href="https://unsplash.com/photos/modern-mosque-with-tall-minarets-against-mountains-deA84YktS-c" target="_blank">Faisal Mosque, Islamabad</a>, by ekrem osmanoglu</li></ul>
+<p>Both are from Unsplash, under the <a href="https://unsplash.com/license" target="_blank">Unsplash License</a>.</p></section>
 <section><h2>What to be careful about</h2><ul>
 <li>This is a student project, not an official warning.</li>
 <li>The live sensors are low-cost. After our correction they are typically off by about 30%.</li>
