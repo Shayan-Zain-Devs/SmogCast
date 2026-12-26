@@ -447,7 +447,7 @@ def answer(city, result, failed, log, earlier=False):
     photo = f'<img class="photo" src="app/static/{file}" alt="{alt_text}">'
     if result is None:
         body = ("The live sensors are not answering. We will try again in a few minutes." if failed
-                else "Reading the sensors. This takes about a minute and a half.")
+                else "Reading the sensors. This can take a few minutes.")
         return f'<section class="stage">{photo}<div class="answer"><h1>{city}</h1><p class="do">{body}</p></div></section>'
     forecast, target, _ = tomorrow(city, result, log)
     # Just after midnight the newest forecast can already be for today.
