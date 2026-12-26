@@ -25,6 +25,7 @@ import smogcast as sc
 LOG = sc.DATA / "live_forecasts.csv"
 TIMES_LOG = sc.DATA / "live_times.csv"
 LOG_COLUMNS = ["city", "target_date", "issued_at", "pm25_last_24h", "forecast", "low", "high", *sc.ALARM_LEVELS, "actual"]
+LAST = sc.DATA / "last_result.joblib"  # the newest live result, shown while a restarted page reads the sensors
 REPLAY = sc.RESULTS / "live_replay.csv"
 SAVE_FROM_HOUR = 22  # earlier forecasts are shown but not saved, because they are less accurate
 VARIABLES = ["temperature_2m", "relative_humidity_2m", "precipitation",
@@ -333,7 +334,20 @@ def update():
         save(pd.concat([read_times(), pd.DataFrame(new_times)], ignore_index=True), TIMES_LOG)
     if len(log):
         save(log[LOG_COLUMNS], LOG)
+    temporary = LAST.with_suffix(".tmp")
+    joblib.dump((current, clock), temporary)
+    temporary.replace(LAST)
     return current, clock
+
+
+def last_result():
+    """The result saved earlier today, or nothing: yesterday's would show the wrong day."""
+    try:
+        current, clock = joblib.load(LAST)
+    except Exception as error:  # missing, damaged or from another version: the page just waits as before
+        print(f"No earlier result to show: {type(error).__name__}")
+        return None
+    return (current, clock) if clock.normalize() == now().normalize() else None
 
 
 # -------------------------------------------------------------------- page
@@ -341,11 +355,11 @@ def update():
 
 @st.cache_resource
 def live_state():
-    return {"lock": Lock(), "pool": ThreadPoolExecutor(1), "job": None, "result": None, "failed": False, "next": 0.0}
+    return {"lock": Lock(), "pool": ThreadPoolExecutor(1), "job": None, "result": last_result(), "earlier": True, "failed": False, "next": 0.0}
 
 
 def live():
-    """The newest live data, and whether the last try failed.
+    """The newest live data, whether the last try failed, and whether the data is from before a restart.
 
     A refresh takes over a minute, so it runs in the background and the page
     keeps showing the previous one. One refresh at a time, every 30 minutes,
@@ -358,13 +372,13 @@ def live():
             if error:
                 print(f"Live data failed: {type(error).__name__}: {error}")
             else:
-                state["result"] = state["job"].result()
+                state["result"], state["earlier"] = state["job"].result(), False
             state["failed"] = error is not None
             state["next"] = time.time() + (300 if error else 1800)
             state["job"] = None
         if state["job"] is None and time.time() >= state["next"]:
             state["job"] = state["pool"].submit(update)
-        return state["result"], state["failed"]
+        return state["result"], state["failed"], state["earlier"]
 
 
 def ur(text):
@@ -427,7 +441,7 @@ def is_old(taken):
     return now() - taken > pd.Timedelta(hours=6)
 
 
-def answer(city, result, failed, log):
+def answer(city, result, failed, log, earlier=False):
     """The city's photo with tomorrow's number, what it means and what to do."""
     file, alt_text = PHOTOS[city]
     photo = f'<img class="photo" src="app/static/{file}" alt="{alt_text}">'
@@ -453,6 +467,8 @@ def answer(city, result, failed, log):
         theirs = tomorrow(other, result, log)[0]
         if other != city and theirs is not None:
             around.append(f'{other} {day.lower()}: <b>{aqi_text(theirs["forecast"])}</b>')
+    if earlier:
+        around.append(f"From {clock_text(result[1])}. " + ("The live sensors are not answering." if failed else "Updating now."))
     body += '<p class="around">' + "".join(f"<span>{part}</span>" for part in around) + "</p>"
     return f'<section class="stage">{photo}<div class="answer">{body}</div></section>'
 
@@ -604,14 +620,14 @@ def choose(city):
 
 @st.fragment(run_every="10s")
 def show_city():
-    result, failed = live()
+    result, failed, earlier = live()
     log, city = read_log(), chosen_city()
     with st.container(key="stage"):
         with st.container(key="switch", horizontal=True):
             for name in sc.CITIES:
                 st.button(f"{name}&ensp;{URDU[name]}", key=f"go-{name.lower()}", on_click=choose, args=(name,),
                           type="primary" if name == city else "secondary")
-        html(answer(city, result, failed, log))
+        html(answer(city, result, failed, log, earlier))
     if result is not None:
         forecast, target, _ = tomorrow(city, result, log)
         day = "Today" if target == now().normalize() else "Tomorrow"
@@ -685,35 +701,82 @@ def score_table():
     return f'<div class="scroll"><table><tr><th>Model</th>{head}</tr>{rows}</table></div>'
 
 
-def times_text():
-    scores = pd.read_csv(sc.RESULTS / "time_of_day_live.csv").groupby("city")[["MAE", "MAE_same_as_today"]].mean()
-    parts = [f"{row.MAE:.1f} µg/m³ in {city}, against {row.MAE_same_as_today:.1f} for assuming the same as today"
-             for city, row in scores.loc[list(sc.CITIES)].iterrows()]
-    return "In a replay of September to December 2026, the average error was " + ", and ".join(parts) + "."
+def bars(rows, unit=""):
+    """Horizontal bars. Each row is a name, a value, and whether to pick it out."""
+    top_value = max(value for _, value, _ in rows)
+    return '<ul class="bars">' + "".join(
+        f'<li{" class=ours" if ours else ""}><span>{name}</span><i><b style="width:{value / top_value:.1%}"></b></i>'
+        f"<em>{value:.1f}{unit}</em></li>" for name, value, ours in rows) + "</ul>"
 
 
-def fog_text():
-    scores = pd.read_csv(sc.RESULTS / "time_of_day.csv")
-    fog = scores[(scores.forecast == "Fog") & (scores.time == "Morning")].set_index("city")
-    parts = [f"{fog.fog_days_warned[city]:.0f} of {fog.fog_days[city]:.0f} foggy mornings in {city}" for city in sc.CITIES]
-    return ("In testing on later winters, it warned of " + " and ".join(parts) + '. "Low" does not mean no fog.')
+def part_of(name, part, whole, what, aim=None):
+    """How many of the days, as a filled part of a bar."""
+    mark = f'<u style="left:{aim:.0%}"></u>' if aim else ""
+    return (f'<li class="ours"><span>{name}</span><i class="whole"><b style="width:{part / whole:.1%}"></b>{mark}</i>'
+            f"<em>{part:.0f} of {whole:.0f} {what}</em></li>")
 
 
-def alarm_text():
+def more(text):
+    return f'<details><summary>Read more</summary><div>{text}</div></details>'
+
+
+def flow_picture():
+    def boxes(items):
+        return "<ul>" + "".join(f"<li><b>{name}</b><span>{text}</span></li>" for name, text in items) + "</ul>"
+    goes_in = [("Smog so far", "Today and the past week"), ("How today is ending", "Its last three hours"),
+               ("Today's weather", "Wind, rain, heat, humidity"), ("Tomorrow's weather", "From a forecast, never the real thing")]
+    comes_out = [("Tomorrow's AQI", "The big number"), ("Likely range", "From how far off it was before"),
+                 ("Warning", "When a very bad day is likely"), ("Times of day and fog", "Night, morning, afternoon, evening")]
+    return (f'<div class="flow"><div><h3>What goes in</h3>{boxes(goes_in)}</div><div class="model"><p><b>The model</b>'
+            f"<span>Learned from days since May 2019</span></p></div><div><h3>What comes out</h3>{boxes(comes_out)}</div></div>")
+
+
+def test_picture():
+    steps = [("1. Learn", "From May 2019", "The model studies past days and what the air did next."),
+             ("2. Choose", "Oct 2021 to Sep 2024", "Each year is forecast by a model that has only seen the days before it. We keep the best one."),
+             ("3. Check", "Oct 2024 to Feb 2025", "The best one forecasts a winter it did not learn from.")]
+    return '<ol class="steps">' + "".join(f"<li><b>{name}</b><em>{when}</em><span>{text}</span></li>" for name, when, text in steps) + "</ol>"
+
+
+def score_picture():
+    scores = pd.read_csv(sc.RESULTS / "model_comparison.csv")
+    scores = scores[scores.test == "winter 2024-25, both cities"].sort_values("MAE")
+    chosen = json.loads((sc.RESULTS / "settings.json").read_text(encoding="utf-8"))["chosen"]
+    return bars([(f"{row.model} (used here)" if row.model == chosen else "Guess: same as today" if row.model == sc.BASELINE else row.model,
+                  row.MAE, row.model == chosen) for row in scores.itertuples()])
+
+
+def alarm_picture():
+    """One square for each very polluted day: warned of or missed, then the false alarms."""
     scores = pd.read_csv(sc.RESULTS / "hazard_alarm.csv")
     scores = scores[scores.data == "winter 2024-25"].set_index(["city", "level", "rule"])
-    parts = []
+    picture = ""
     for city, level in (("Lahore", "Hazardous"), ("Islamabad", "Very unhealthy or worse")):
         row = scores.loc[(city, level, f"chance of {sc.ALARM_FROM:.0%} or more")]
-        parts.append(f"{row.caught} of {row.bad_days} {level.lower()} days in {city}, with {row.false_alarms} false alarms")
-    return "In winter 2024-25 it would have warned of " + ", and ".join(parts) + "."
+        missed = row.bad_days - row.caught
+        squares = "<i class=caught></i>" * row.caught + "<i class=missed></i>" * missed + "<i class=false></i>" * row.false_alarms
+        picture += (f'<div><h3>{city}: {level.lower()} days</h3><p class="squares" aria-hidden="true">{squares}</p>'
+                    f"<p>Warned of <b>{row.caught} of {row.bad_days}</b>, missed {missed}, and gave {row.false_alarms} false alarms.</p></div>")
+    return ('<div class="key"><span><i class="caught"></i>Warned</span><span><i class="missed"></i>Missed</span>'
+            f'<span><i class="false"></i>False alarm</span></div><div class="pair">{picture}</div>')
 
 
-def range_text():
+def range_picture():
     scores = pd.read_csv(sc.RESULTS / "forecast_range.csv")
-    row = scores[(scores.data == "winter 2024-25") & (scores.range == "from past misses") & (scores.city == "both")].iloc[0]
-    return (f"The likely range is meant to hold on 8 of 10 days. It comes from earlier years, and in winter 2024-25 "
-            f"it held on {row.held} of {row.days} days.")
+    scores = scores[(scores.data == "winter 2024-25") & (scores.range == "from past misses")].set_index("city")
+    return '<ul class="bars wide">' + "".join(part_of(city, scores.held[city], scores.days[city], "days", aim=0.8) for city in sc.CITIES) + "</ul>"
+
+
+def times_picture():
+    scores = pd.read_csv(sc.RESULTS / "time_of_day_live.csv").groupby("city")[["MAE", "MAE_same_as_today"]].mean()
+    return bars([row for city in sc.CITIES for row in ((f"{city}: forecast", scores.MAE[city], True),
+                                                       (f"{city}: same as today", scores.MAE_same_as_today[city], False))])
+
+
+def fog_picture():
+    scores = pd.read_csv(sc.RESULTS / "time_of_day.csv")
+    fog = scores[(scores.forecast == "Fog") & (scores.time == "Morning")].set_index("city")
+    return '<ul class="bars wide">' + "".join(part_of(city, fog.fog_days_warned[city], fog.fog_days[city], "mornings") for city in sc.CITIES) + "</ul>"
 
 
 def saved_chance(row):
@@ -723,25 +786,30 @@ def saved_chance(row):
 
 def details_page():
     top("How it works")
-    html(f"""<main class="more"><section><h1>How SmogCast works</h1>
-<div class="repo"><p>All the code is public.</p><p class="go"><a href="{REPO}" target="_blank">Open SmogCast on GitHub</a></p>
-<p><a href="{REPO}/blob/main/notebooks/SmogCast.ipynb" target="_blank">Notebook with the data and charts</a></p>
-<p><a href="{REPO}/blob/main/EXPERIMENTS.md" target="_blank">What we tried, and what failed</a></p></div></section>
-<section><h2>The forecast</h2>
-<p>Each evening the model looks at recent pollution, how the day is ending, today's weather and a weather forecast for
-tomorrow. It then estimates tomorrow's average PM2.5, the fine dust that makes up most of the smog. We show that as an AQI number.</p>
-<p>The weather forecast it uses was made by the end of yesterday. Tomorrow's real weather is never used.</p></section>
-<section><h2>Times of day and fog</h2>
-<p>In Lahore, four more models split tomorrow into night, morning, afternoon and evening. In Islamabad, the day's forecast
-follows the pattern of the last seven days. {times_text()}</p>
-<p>The fog forecast learned from airport reports since 2019. {fog_text()}</p></section>
-<section><h2>Warnings for very polluted days</h2>
-<p>The forecast tends to be too low on the worst days. So we also look at how far off past forecasts were, and work out the
-chance that the day passes a dangerous level. From {sc.ALARM_FROM:.0%} we show a warning. {alarm_text()}</p>
-<p>In Islamabad the warning is for very unhealthy days, because it has had too few hazardous ones to learn from.</p></section>
-<section><h2>How far off it is</h2>
-<p>Average error in µg/m³ of PM2.5, on days the models had not learned from. Lower is better. The winter days were
-checked several times while we built this, so those numbers are slightly optimistic.</p>{score_table()}</section></main>""")
+    about_forecast = more("""<p>Each evening the model estimates tomorrow's average PM2.5, the fine dust that makes up most of the smog. We show that
+as an AQI number.</p><p>The weather forecast it uses was made by the end of yesterday. Tomorrow's real weather is never used.</p>""")
+    about_warnings = more(f"""<p>The forecast tends to be too low on the worst days. So we also look at how far off past forecasts were, and work out
+the chance that the day passes a dangerous level. From {sc.ALARM_FROM:.0%} we show a warning.</p><p>In Islamabad the warning is for
+very unhealthy days, because it has had too few hazardous ones to learn from.</p>""")
+    about_times = more("""<p>In Lahore, four more models split tomorrow into night, morning, afternoon and evening. In Islamabad, the day's
+forecast follows the pattern of the last seven days. The air errors are from a replay, worked out afterwards.</p>
+<p>The fog forecast learned from airport reports since 2019. When the page shows no fog, fog can still happen.</p>""")
+    html(f"""<main class="more"><section><h1>How SmogCast works</h1>{flow_picture()}
+{about_forecast}
+<p class="links"><a href="{REPO}" target="_blank">Code on GitHub</a>
+<a href="{REPO}/blob/main/notebooks/SmogCast.ipynb" target="_blank">Notebook with the data and charts</a>
+<a href="{REPO}/blob/main/EXPERIMENTS.md" target="_blank">What we tried, and what failed</a></p></section>
+<section><h2>How we tested it</h2>{test_picture()}
+{more("<p>We looked at the winter days several times while building this, so those results are slightly optimistic.</p>")}</section>
+<section><h2>How far off is it?</h2><p>Average error in winter 2024-25, both cities, in µg/m³ of PM2.5. Shorter is better.</p>{score_picture()}
+{more("<p>The same comparison for each city, on days the models had not learned from.</p>" + score_table())}</section>
+<section><h2>Does it warn of the worst days?</h2><p>Winter 2024-25. Each square is one day.</p>{alarm_picture()}
+{about_warnings}</section>
+<section><h2>Does the likely range hold?</h2><p>Days in winter 2024-25 when the real air was inside the range. The line marks our
+aim, 8 days in 10.</p>{range_picture()}</section>
+<section><h2>Times of day and fog</h2><div class="pair"><div><h3>Air: average error</h3><p>In µg/m³, September to December 2026.
+Shorter is better.</p>{times_picture()}</div><div><h3>Foggy mornings we warned of</h3><p>In testing on later winters.</p>{fog_picture()}</div></div>
+{about_times}</section></main>""")
 
     log = read_log().sort_values(["target_date", "city"], ascending=[False, True])
     rows = "".join(
@@ -754,7 +822,11 @@ checked several times while we built this, so those numbers are slightly optimis
     html(f"""<main class="more"><section><h2>Forecasts saved in advance</h2>
 <p>From 10 PM the page saves one forecast for the next day and never changes it. The actual value is added when the day
 is over. PM2.5 in µg/m³.</p>{table}</section>
-<section><h2>Sources</h2><ul>
+<section><h2>What to be careful about</h2><ul>
+<li>This is a student project, not an official warning.</li>
+<li>The live sensors are low-cost. After our correction they are typically off by about 30%.</li>
+<li>The worst smog days in Lahore tend to be forecast too low.</li></ul></section>
+<section><h2>Sources and photos</h2><details><summary>Read more</summary><div><ul>
 <li>PM2.5 now: Pakistan Air Quality Initiative sensors, through <a href="https://openaq.org" target="_blank">OpenAQ</a></li>
 <li>PM2.5 history: US diplomatic monitors in Lahore and Islamabad, through OpenAQ</li>
 <li>Weather: <a href="https://open-meteo.com" target="_blank">Open-Meteo.com</a> (CC BY 4.0), from Copernicus ERA5, the Japan
@@ -762,16 +834,11 @@ Meteorological Agency and other weather services</li>
 <li>Fog: airport weather reports from Lahore and Islamabad, through the
 <a href="https://mesonet.agron.iastate.edu" target="_blank">Iowa Environmental Mesonet</a> and
 <a href="https://aviationweather.gov" target="_blank">aviationweather.gov</a></li>
-<li>AQI scale: US EPA 2024, for PM2.5 only. Other apps may use other scales, sensors or hours.</li></ul></section>
-<section><h2>Photos</h2><ul>
-<li><a href="https://unsplash.com/photos/a-large-white-and-red-building-surrounded-by-trees-qme-nmhIZA8" target="_blank">Badshahi Mosque, Lahore</a>, by Malik Tayyab</li>
-<li><a href="https://unsplash.com/photos/modern-mosque-with-tall-minarets-against-mountains-deA84YktS-c" target="_blank">Faisal Mosque, Islamabad</a>, by ekrem osmanoglu</li></ul>
-<p>Both are from Unsplash, under the <a href="https://unsplash.com/license" target="_blank">Unsplash License</a>.</p></section>
-<section><h2>What to be careful about</h2><ul>
-<li>This is a student project, not an official warning.</li>
-<li>The live sensors are low-cost. After our correction they are typically off by about 30%.</li>
-<li>The worst smog days in Lahore tend to be forecast too low.</li>
-<li>{range_text()}</li></ul></section></main>""")
+<li>AQI scale: US EPA 2024, for PM2.5 only. Other apps may use other scales, sensors or hours.</li>
+<li>Photos: <a href="https://unsplash.com/photos/a-large-white-and-red-building-surrounded-by-trees-qme-nmhIZA8" target="_blank">Badshahi
+Mosque</a> by Malik Tayyab and <a href="https://unsplash.com/photos/modern-mosque-with-tall-minarets-against-mountains-deA84YktS-c"
+target="_blank">Faisal Mosque</a> by ekrem osmanoglu, under the <a href="https://unsplash.com/license" target="_blank">Unsplash
+License</a></li></ul></div></details></section></main>""")
     foot()
 
 
