@@ -30,6 +30,7 @@ How the forecasts changed, step by step: what we tried, why, and whether it help
 | 13 | A likely range that holds | unchanged | unchanged | **More honest**, about a quarter wider |
 | 14 | Ten more cities as extra training data | 14.00 at best | not scored | Gain from Peshawar did not hold on fresh days, not used |
 | 15 | About 15 smaller ideas | 14.21 at best | not scored | No clear gain |
+| 16 | CAMS pollution forecast, fair test | 14.06 at best | not scored | Could be luck, not used |
 | 17 | Learn from the live sensors too | not used here | not scored | Better on 2026 days, but could be luck |
 
 ## Step 1: first models
@@ -351,6 +352,21 @@ SVR with its present settings, extra days counting fully:
 
 **Result:** nothing gave a clear gain. Even tomorrow's actual weather would gain only about 0.4, so a better weather forecast is not the way to a much lower error.
 
+## Step 16: a fair test of the CAMS pollution forecast
+
+**Why:** step 11 was only an optimistic check, because its free archive does not say when each forecast was made.
+**What:** the official archive does. We used the forecast made at 5 am today, which is published by about 3 pm, for every day from June 2019. "Change" is CAMS's tomorrow against its own today. "All three" adds its level and its highest value.
+
+| Model | Now | With CAMS's change | With all three |
+|---|---|---|---|
+| Ridge | 14.78 | 14.45 | 15.07 |
+| KNN | 17.95 | 17.81 | 17.46 |
+| SVR | 14.27 | **14.06** | 14.44 |
+| Random Forest | 15.50 | 15.43 | 16.46 |
+| MLP | 14.66 | 14.82 | 15.17 |
+
+**Result:** SVR gained 0.21, with a 95% range of -0.09 to 0.52, so it could be luck. Its severe days got worse (46.3 against 44.8). Ridge gained 0.34 (0.15 to 0.53) but still did not beat the present SVR. We left CAMS out and did not score the winter test.
+
 ## Step 17: learning from the live sensors
 
 **Why:** the US monitors have stopped, so the model has learned nothing from Lahore since February 2025.
@@ -385,3 +401,4 @@ SVR with its present settings, extra days counting fully:
 - Step 14: `results/more_cities.csv`, made by `experiments/more_cities.py`
 - Step 15: `results/quick_checks.csv`, made by `experiments/quick_checks.py`
 - Step 17: `results/live_training.csv`, made by `experiments/live_training.py`
+- Step 16: `results/cams_archive.csv`, made by `experiments/cams_download.py` and `experiments/cams_archive.py`
