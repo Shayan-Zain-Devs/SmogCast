@@ -38,6 +38,18 @@ class ColourGuide(unittest.TestCase):
         self.assertLess(guide.index("Tomorrow"), guide.index("Hazardous"))
 
 
+class Graph(unittest.TestCase):
+    def test_peaks_go_on_above_500(self):
+        self.assertEqual(web.chart_aqi(150), web.aqi(150)[0])
+        self.assertEqual(web.chart_aqi(325.4), 500)
+        self.assertEqual(web.chart_aqi(425.4), 700)
+
+    def test_labels_start_on_the_first_day(self):
+        first, last = pd.Timestamp("2026-09-13"), pd.Timestamp("2026-12-23")
+        self.assertEqual([f"{d:%d %b}" for d in web.date_labels(first, last)], ["13 Sep", "01 Oct", "01 Nov", "01 Dec"])
+        self.assertLessEqual(len(web.date_labels(pd.Timestamp("2024-10-01"), pd.Timestamp("2026-02-16"))), 7)
+
+
 class PastMonth(unittest.TestCase):
     def log(self, days):
         dates = pd.date_range("2026-12-27", periods=days)
