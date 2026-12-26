@@ -108,6 +108,7 @@
 .sc .under dt { font-weight: 700; }
 
 /* Forecast against actual */
+.sc .note { color: var(--soft); font-size: 1rem; }
 .key { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 8px; font-size: 1rem; }
 .key span { display: inline-flex; align-items: center; gap: 8px; }
 .key i { width: 22px; height: 4px; }

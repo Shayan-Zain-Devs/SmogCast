@@ -73,6 +73,12 @@ def aqi_text(pm25):
     return "500+" if pm25 > 325.4 else str(aqi(pm25)[0])
 
 
+def chart_aqi(pm25):
+    """AQI for the graphs. The scale ends at 500, so above it we go on at the same rate to show the peaks."""
+    (low_pm, low_aqi, *_), (high_pm, high_aqi, *_) = CATEGORIES[-2:]
+    return aqi(pm25)[0] if pm25 <= high_pm else round(high_aqi + (pm25 - high_pm) * (high_aqi - low_aqi) / (high_pm - low_pm))
+
+
 # --------------------------------------------------------------- live data
 
 def corrected(table, correction, axis=1):
@@ -572,16 +578,24 @@ def show_record(city, log):
         else:
             rows, saved = pd.read_csv(path, parse_dates=["target_date"]).rename(columns={"SVR": "forecast"}), False
         rows = rows[rows.city == city]
-        text = f"The air level was right on {days_right(rows)} of {len(rows)} days. "
+        first, last = rows.target_date.min(), rows.target_date.max()
+        text = f"The air level was right on {days_right(rows)} of {len(rows)} days, from {first.day} {first:%b %Y} to {last.day} {last:%b %Y}. "
         if path is not None:
             error, simple = ((rows[column] - rows.actual).abs().mean() for column in ("forecast", sc.BASELINE))
             text += f"The average error was {error:.1f} µg/m³, against {simple:.1f} for assuming tomorrow is like today. "
         text += ("Each forecast was saved before its day began." if saved else
                  "This is a replay: we worked these forecasts out afterwards, not in advance.")
+        notes = []
+        if len(rows) < (last - first).days + 1:
+            notes.append("Gaps are days with missing data.")
+        if rows[["forecast", "actual"]].max(axis=None) > CATEGORIES[-1][0]:
+            notes.append("The official AQI scale stops at 500. Above that, the graph goes on at the same rate to show how bad it got.")
         with title:
             html(f'<h2>Was the forecast right? {ur("کیا پیشگوئی درست تھی؟")}</h2>')
         html(f"<p>{text}</p>{key(city)}")
         st.altair_chart(chart(rows, city), width="stretch", theme=None)
+        if notes:
+            html(f'<p class="note">{" ".join(notes)}</p>')
 
 
 def choose(city):
@@ -607,18 +621,26 @@ def show_city():
         html(f'<div class="under">{details(city, result, log)}</div>')
 
 
+def date_labels(first, last):
+    """The first day and then the start of each month, thinned out so that about six are left."""
+    months = [day for day in pd.date_range(first, last, freq="MS") if day - first >= pd.Timedelta(days=12)]
+    return [first, *months][::len(months) // 6 + 1]
+
+
 def chart(data, city):
     """The actual air as bars (or an area for long periods) and the forecast as a line."""
     data = data.set_index("target_date")[["forecast", "actual"]].asfreq("D").rename_axis("day").reset_index()
     for column in ("forecast", "actual"):
-        data[column] = data[column].map(lambda v: aqi(v)[0], na_action="ignore")
+        data[column] = data[column].map(chart_aqi, na_action="ignore")
     short = len(data) <= 45
     font = "Anek Latin, Segoe UI, sans-serif"
-    axis = alt.Axis(format="%d %b" if short else "%b %Y", grid=False, labelAngle=0, tickCount=5, domainColor="#4a5b50")
+    axis = alt.Axis(format="%d %b" if short else "%-d %b %Y", grid=False, labelAngle=0, labelOverlap="greedy", labelSeparation=8, domainColor="#4a5b50")
     if short:  # date labels at noon, under the middle of their bars
         axis.values = [alt.DateTime(year=d.year, month=d.month, date=d.day, hours=12) for d in data.day[::len(data) // 5 + 1]]
+    else:
+        axis.values = [alt.DateTime(year=d.year, month=d.month, date=d.day) for d in date_labels(data.day.min(), data.day.max())]
     x = alt.X("day:T", title=None, axis=axis)
-    y = alt.Y("actual:Q", title="AQI", axis=alt.Axis(values=[100, 200, 300, 400, 500]))
+    y = alt.Y("actual:Q", title="AQI", axis=alt.Axis(tickCount=5))
     tips = [alt.Tooltip("day:T", title="Day", format="%d %b %Y"),
             alt.Tooltip("forecast:Q", title="Forecast", format=".0f"),
             alt.Tooltip("actual:Q", title="Actual", format=".0f")]
