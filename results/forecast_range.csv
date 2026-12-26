@@ -1,0 +1,19 @@
+data,range,city,days,held,share,above,high_over_low
+tuning years,from the replay,both,1430,866,0.606,283,1.38
+tuning years,from the replay,Islamabad,805,465,0.578,149,1.38
+tuning years,from the replay,Lahore,625,401,0.642,134,1.54
+tuning years,from past misses,both,1430,1146,0.801,145,1.84
+tuning years,from past misses,Islamabad,805,659,0.819,63,1.84
+tuning years,from past misses,Lahore,625,487,0.779,82,1.84
+winter 2024-25,from the replay,both,278,191,0.687,50,1.38
+winter 2024-25,from the replay,Islamabad,140,92,0.657,25,1.38
+winter 2024-25,from the replay,Lahore,138,99,0.717,25,1.54
+winter 2024-25,from past misses,both,278,237,0.853,21,1.74
+winter 2024-25,from past misses,Islamabad,140,124,0.886,7,1.74
+winter 2024-25,from past misses,Lahore,138,113,0.819,14,1.74
+live replay 2026,from the replay,both,198,158,0.798,20,1.46
+live replay 2026,from the replay,Islamabad,99,79,0.798,10,1.38
+live replay 2026,from the replay,Lahore,99,79,0.798,10,1.54
+live replay 2026,from past misses,both,198,182,0.919,7,1.74
+live replay 2026,from past misses,Islamabad,99,93,0.939,5,1.74
+live replay 2026,from past misses,Lahore,99,89,0.899,2,1.74

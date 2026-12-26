@@ -24,11 +24,14 @@ import smogcast as sc
 
 LOG = sc.DATA / "live_forecasts.csv"
 TIMES_LOG = sc.DATA / "live_times.csv"
-LOG_COLUMNS = ["city", "target_date", "issued_at", "pm25_last_24h", "forecast", "low", "high", "actual"]
+LOG_COLUMNS = ["city", "target_date", "issued_at", "pm25_last_24h", "forecast", "low", "high", *sc.ALARM_LEVELS, "actual"]
 REPLAY = sc.RESULTS / "live_replay.csv"
 SAVE_FROM_HOUR = 22  # earlier forecasts are shown but not saved, because they are less accurate
 VARIABLES = ["temperature_2m", "relative_humidity_2m", "precipitation",
              "surface_pressure", "wind_speed_10m", "wind_direction_10m"]
+# The level each city is warned about. Islamabad has had too few hazardous days to warn of them (step 12).
+ALARMS = {"Lahore": ("chance_hazardous", "a hazardous day", "خطرناک دن کا امکان"),
+          "Islamabad": ("chance_very_unhealthy", "a very unhealthy day or worse", "انتہائی مضرِ صحت دن کا امکان")}
 REPO = "https://github.com/Shayan-Zain-Devs/SmogCast"
 URDU = {"Lahore": "لاہور", "Islamabad": "اسلام آباد"}
 LANDMARK = {"Lahore": "Badshahi Mosque", "Islamabad": "Faisal Mosque and the Margalla Hills"}
@@ -232,13 +235,8 @@ def times_forecast(times, inputs, daily, seen, issued, pattern=None):
 def read_log():
     if not LOG.exists():
         return pd.DataFrame(columns=LOG_COLUMNS)
-    return pd.read_csv(LOG, parse_dates=["target_date", "issued_at"])
-
-
-def forecast_range():
-    """How far actual values fell from forecasts in the 2026 replay, middle 80%."""
-    replay = pd.read_csv(REPLAY)
-    return (replay.actual / replay.forecast).groupby(replay.city).quantile([0.1, 0.9]).unstack()
+    # Logs saved before the alarm was added have no chances in them.
+    return pd.read_csv(LOG, parse_dates=["target_date", "issued_at"]).reindex(columns=LOG_COLUMNS)
 
 
 def read_times():
@@ -286,11 +284,13 @@ def update():
             log.loc[rows, "actual"] = log.target_date[rows].map(finished.round(1))
 
     saved = joblib.load(sc.MODELS / "smogcast.joblib")
+    if "misses" not in saved:
+        raise RuntimeError("This model is from an older version. Run: python smogcast.py train")
     times = joblib.load(sc.MODELS / "times.joblib") if (sc.MODELS / "times.joblib").exists() else None
     rows = model_inputs(weather, issued, pd.concat(known), today)
     rows_yesterday = model_inputs(weather, issued, pd.concat(known_yesterday), today - one_day)
 
-    ranges, new, new_times = forecast_range(), [], []
+    new, new_times = [], []
     for city, reading in current.items():
         inputs = rows_yesterday.loc[[city], saved["features"]]
         if complete(inputs):  # shown only when no forecast for today was saved
@@ -299,10 +299,12 @@ def update():
         if not complete(inputs) or clock - reading["time"] > pd.Timedelta(hours=6):
             continue
         value = float(saved["model"].predict(inputs)[0])
+        low, high = sc.likely_range(value, saved["misses"])
         about = {"city": city, "target_date": today + one_day, "issued_at": clock.floor("s")}
         reading["forecast"] = {**about, "pm25_last_24h": round(reading["last_24h"], 1),
-                               "forecast": round(value, 1), "low": round(value * ranges.loc[city, 0.1], 1),
-                               "high": round(value * ranges.loc[city, 0.9], 1), "actual": np.nan}
+                               "forecast": round(value, 1), "low": round(low, 1), "high": round(high, 1), "actual": np.nan,
+                               **{name: round(float(sc.chance_above([value], saved["misses"], level)[0]), 2)
+                                  for name, level in sc.ALARM_LEVELS.items()}}
         # Islamabad's US monitor has its own daily pattern, so the city's sensors give it instead (step 9).
         by_time = times and (reading["pattern"] or city != "Islamabad")
         if by_time:
@@ -419,13 +421,30 @@ def city_panel(city, result, failed, log):
         if shown is None:
             body += f'<div class="reading"><p class="when">{when} {ur(urdu)}</p><p>No forecast right now. Some data is missing.</p></div>'
         else:
+            alarm = alarm_line(city, shown, when.lower())
             body += reading(f"{when}, {day_text(target)}", urdu, shown["forecast"],
                             f"Day average, likely {aqi_text(shown['low'])} to {aqi_text(shown['high'])}. "
-                            + ("Final forecast." if len(kept) else "Early estimate, final after 10 PM."), advice=True)
+                            + ("Final forecast." if len(kept) else "Early estimate, final after 10 PM."), advice=True) + alarm
     if result is not None:
         body += today_line(city, result[0][city], log)
     return (f'<section class="city {city.lower()}"><div class="sign"><h2><span class="en">{city}</span>{ur(URDU[city])}</h2></div>'
             f'<img class="photo" src="app/static/{city.lower()}.jpg" alt="{LANDMARK[city]}"><div class="readings">{body}</div></section>')
+
+
+def chance_text(chance):
+    return "under 5%" if chance < 0.05 else "over 95%" if chance > 0.95 else f"{chance:.0%}"
+
+
+def alarm_line(city, forecast, day):
+    """The chance of a very polluted day, and a warning when it is high enough."""
+    column, what, urdu = ALARMS[city]
+    chance = forecast.get(column, np.nan)
+    if pd.isna(chance):
+        return ""
+    warn = chance >= sc.ALARM_FROM
+    return (f'<div class="alarm{" on" if warn else ""}"><p class="when">{"Warning for " + day if warn else "No warning for " + day} {ur(urdu)}</p>'
+            f'<p>Chance of {what}: <b>{chance_text(chance)}</b></p><p class="note">We warn from {sc.ALARM_FROM:.0%}, to miss fewer bad days. '
+            f'Some warnings will be false alarms.</p></div>')
 
 
 def today_line(city, info, log):
@@ -587,6 +606,28 @@ def fog_text():
     return ("In testing on later winters, it warned of " + " and ".join(parts) + '. "Low" does not mean no fog.')
 
 
+def alarm_text():
+    scores = pd.read_csv(sc.RESULTS / "hazard_alarm.csv")
+    scores = scores[scores.data == "winter 2024-25"].set_index(["city", "level", "rule"])
+    parts = []
+    for city, level in (("Lahore", "Hazardous"), ("Islamabad", "Very unhealthy or worse")):
+        row = scores.loc[(city, level, f"chance of {sc.ALARM_FROM:.0%} or more")]
+        parts.append(f"{row.caught} of {row.bad_days} {level.lower()} days in {city}, with {row.false_alarms} false alarms")
+    return "In winter 2024-25 it would have warned of " + ", and ".join(parts) + "."
+
+
+def range_text():
+    scores = pd.read_csv(sc.RESULTS / "forecast_range.csv")
+    row = scores[(scores.data == "winter 2024-25") & (scores.range == "from past misses") & (scores.city == "both")].iloc[0]
+    return (f"The likely range is meant to hold on 8 of 10 days. It comes from earlier years, and in winter 2024-25 "
+            f"it held on {row.held} of {row.days} days.")
+
+
+def saved_chance(row):
+    chance = getattr(row, ALARMS[row.city][0])
+    return "not saved" if pd.isna(chance) else chance_text(chance)
+
+
 def details_page():
     top("How it works")
     html(f"""<main class="more"><section><h1>How SmogCast works</h1>
@@ -601,6 +642,10 @@ tomorrow. It then estimates tomorrow's average PM2.5, the fine dust that makes u
 <p>In Lahore, four more models split tomorrow into night, morning, afternoon and evening. In Islamabad, the day's forecast
 follows the pattern of the last seven days. {times_text()}</p>
 <p>The fog forecast learned from airport reports since 2019. {fog_text()}</p></section>
+<section><h2>Warnings for very polluted days</h2>
+<p>The forecast tends to be too low on the worst days. So we also look at how far off past forecasts were, and work out the
+chance that the day passes a dangerous level. From {sc.ALARM_FROM:.0%} we show a warning. {alarm_text()}</p>
+<p>In Islamabad the warning is for very unhealthy days, because it has had too few hazardous ones to learn from.</p></section>
 <section><h2>How far off it is</h2>
 <p>Average error in µg/m³ of PM2.5, on days the models had not learned from. Lower is better. The winter days were
 checked several times while we built this, so those numbers are slightly optimistic.</p>{score_table()}</section></main>""")
@@ -623,9 +668,10 @@ checked several times while we built this, so those numbers are slightly optimis
     log = read_log().sort_values(["target_date", "city"], ascending=[False, True])
     rows = "".join(
         f"<tr><td>{r.target_date:%d %b %Y}</td><td>{r.city}</td><td>{r.forecast:.0f}</td><td>{r.low:.0f} to {r.high:.0f}</td>"
+        f"<td>{saved_chance(r)}</td>"
         f"<td>{'waiting' if pd.isna(r.actual) else f'{r.actual:.0f}'}</td><td>{r.issued_at:%d %b}, {clock_text(r.issued_at)}</td></tr>"
         for r in log.itertuples())
-    table = (f'<div class="scroll"><table><tr><th>Day</th><th>City</th><th>Forecast</th><th>Likely range</th><th>Actual</th>'
+    table = (f'<div class="scroll"><table><tr><th>Day</th><th>City</th><th>Forecast</th><th>Likely range</th><th>Chance of warning level</th><th>Actual</th>'
              f'<th>Saved</th></tr>{rows}</table></div>' if rows else "<p>None have been saved yet.</p>")
     html(f"""<main class="more"><section><h2>Forecasts saved in advance</h2>
 <p>From 10 PM the page saves one forecast for the next day and never changes it. The actual value is added when the day
@@ -647,7 +693,7 @@ Meteorological Agency and other weather services</li>
 <li>This is a student project, not an official warning.</li>
 <li>The live sensors are low-cost. After our correction they are typically off by about 30%.</li>
 <li>The worst smog days in Lahore tend to be forecast too low.</li>
-<li>The likely range for a forecast held on 8 of 10 days in our replay.</li></ul></section></main>""")
+<li>{range_text()}</li></ul></section></main>""")
     foot()
 
 
